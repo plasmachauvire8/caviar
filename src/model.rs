@@ -125,8 +125,9 @@ impl Workspace {
         }
     }
 
+    /// Un texte déjà présent garde sa place : le reprendre ne crée pas de nouvelle entrée.
     pub fn push_history(&mut self, text: &str, forward: bool) {
-        if text.trim().is_empty() || self.history.last().is_some_and(|h| h.text == text && h.forward == forward) {
+        if text.trim().is_empty() || self.history.iter().any(|h| h.forward == forward && h.text == text) {
             return;
         }
         self.history.push(HistoryItem { at: now(), text: text.into(), forward });

@@ -251,6 +251,31 @@ fn locks_after_inactivity_and_comes_back_with_the_pin() {
     assert_eq!(b.app.workspace().left, "user=marie");
 }
 
+#[test]
+fn reusing_a_history_item_adds_no_entry() {
+    let mut b = Bench::new("history");
+    for (side, text) in [
+        (Side::Left, "user=marie"),
+        (Side::Left, "user=paul"),
+        (Side::Right, "bonjour USER_01"),
+        // Reprises, dans les deux sens.
+        (Side::Left, "user=marie"),
+        (Side::Right, "bonjour USER_01"),
+        (Side::Left, "user=paul"),
+    ] {
+        b.app.set_text(side, text.into(), None);
+        b.settle();
+    }
+    b.app.close(); // enregistre l'entrée en attente
+    let got: Vec<_> = b.app.workspace().history.iter().map(|h| h.text.clone()).collect();
+    assert_eq!(got, ["user=marie", "user=paul", "bonjour USER_01"]);
+    // Modifié après reprise, c'est un nouveau texte.
+    b.app.set_text(Side::Left, "user=paul 2".into(), None);
+    b.settle();
+    b.app.close();
+    assert_eq!(b.app.workspace().history.len(), 4);
+}
+
 /// Temps par image avec 1 Mo de texte : `cargo test --release -- --ignored --nocapture`
 #[test]
 #[ignore]
