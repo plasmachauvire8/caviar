@@ -20,7 +20,7 @@ use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 use theme::Theme;
-use widgets::{icon, icon_button, link, pill, segmented};
+use widgets::{bar_icon, icon, icon_button, link, pill, segmented};
 
 /// Au-delà, le calcul part dans un fil séparé pour ne pas figer la saisie.
 const INLINE_LIMIT: usize = 60_000;
@@ -654,22 +654,11 @@ impl App {
                     segmented(ui, t, &mut self.mode, &[(Mode::Anonymize, "Anonymisation"), (Mode::Compare, "Comparaison")]);
                 });
             });
-            let right = Rect::from_min_max(egui::pos2(full.right() - 96.0, full.top()), full.max);
+            let right = Rect::from_min_max(egui::pos2(full.right() - 28.0, full.top()), full.max);
             ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icon_button(ui, t, icon::GEAR, "Réglages (Ctrl+,)", false).clicked() {
-                        self.open_settings();
-                    }
-                    let s = &mut self.settings;
-                    for (on, glyph, tip) in [
-                        (&mut s.line_numbers, icon::NUMBERS, "Numéros de ligne"),
-                        (&mut s.wrap, icon::WRAP, "Retour à la ligne automatique"),
-                    ] {
-                        if icon_button(ui, t, glyph, tip, *on).clicked() {
-                            *on = !*on;
-                        }
-                    }
-                });
+                if icon_button(ui, t, icon::GEAR, "Réglages (Ctrl+,)", false).clicked() {
+                    self.open_settings();
+                }
             });
         });
     }
@@ -714,6 +703,18 @@ impl App {
                 match self.mode {
                     Mode::Anonymize => self.anonymize_status(ui, t),
                     Mode::Compare => self.compare_status(ui, t),
+                }
+                // Au milieu de la fenêtre, ou juste après le contenu de gauche s'il va plus loin.
+                let width = 2.0 * 22.0 + ui.spacing().item_spacing.x;
+                ui.add_space((ui.ctx().content_rect().center().x - width / 2.0 - ui.cursor().left()).max(0.0));
+                let s = &mut self.settings;
+                for (on, glyph, tip) in [
+                    (&mut s.wrap, icon::WRAP, "Retour à la ligne automatique"),
+                    (&mut s.line_numbers, icon::NUMBERS, "Numéros de ligne"),
+                ] {
+                    if bar_icon(ui, t, glyph, tip, *on).clicked() {
+                        *on = !*on;
+                    }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (text, color, tip) = match self.protection() {

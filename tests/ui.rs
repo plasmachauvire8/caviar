@@ -14,7 +14,9 @@ impl Bench {
     fn new(name: &str) -> Self {
         let ctx = egui::Context::default();
         let path = std::env::temp_dir().join(format!("caviar-ui-{name}-{}", std::process::id())).join("caviar.json");
-        let app = App::new(&ctx, Store::load_from(path));
+        let mut app = App::new(&ctx, Store::load_from(path));
+        assert!(app.workspace().options.note, "cochée par défaut");
+        app.workspace().options.note = false; // les tests comparent le texte seul
         let mut b = Self { ctx, app, time: 0.0, alt: false };
         b.settle();
         b
@@ -207,8 +209,8 @@ fn middle_button_selects_a_column() {
 fn quick_buttons_toggle_wrap_and_line_numbers() {
     let mut b = Bench::new("quick");
     let before = (b.app.settings_mut().wrap, b.app.settings_mut().line_numbers);
-    b.click(pos2(1300.0 - 8.0 - 28.0 - 6.0 - 14.0, 20.0));
-    b.click(pos2(1300.0 - 8.0 - 56.0 - 12.0 - 14.0, 20.0));
+    b.click(pos2(650.0 - 14.0, 786.0));
+    b.click(pos2(650.0 + 14.0, 786.0));
     assert_eq!((b.app.settings_mut().wrap, b.app.settings_mut().line_numbers), (!before.0, !before.1));
 }
 

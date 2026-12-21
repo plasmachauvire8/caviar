@@ -30,6 +30,11 @@ pub fn icon_button(ui: &mut Ui, t: &Theme, glyph: &str, tip: &str, on: bool) -> 
     sized_icon(ui, t, glyph, tip, on, 28.0)
 }
 
+/// À la hauteur de la barre d'état.
+pub fn bar_icon(ui: &mut Ui, t: &Theme, glyph: &str, tip: &str, on: bool) -> Response {
+    sized_icon(ui, t, glyph, tip, on, 22.0)
+}
+
 pub fn small_icon(ui: &mut Ui, t: &Theme, glyph: &str, tip: &str) -> Response {
     sized_icon(ui, t, glyph, tip, false, 20.0)
 }

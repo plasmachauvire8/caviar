@@ -1,7 +1,7 @@
 //! Mode Comparaison : deux volets modifiables, blocs reliés, défilement aligné.
 use super::editor::{Editor, Mark, Paint};
 use super::theme::Theme;
-use super::widgets::{icon, icon_button, link, pill};
+use super::widgets::{icon, bar_icon, link, pill};
 use super::{plural_as, split, App, Job, MenuAction, Side};
 use crate::diff::{Change, Diff};
 use eframe::egui::{self, pos2, vec2, Color32, Id, Mesh, Rect, Shape, Ui, UiBuilder};
@@ -176,14 +176,14 @@ impl App {
             c.step(1);
         }
         ui.add_enabled_ui(n > 0, |ui| {
-            if icon_button(ui, t, icon::UP, "Différence précédente (Maj+F7)", false).clicked() {
+            if bar_icon(ui, t, icon::UP, "Différence précédente (Maj+F7)", false).clicked() {
                 c.step(-1);
             }
-            if icon_button(ui, t, icon::DOWN, "Différence suivante (F7)", false).clicked() {
+            if bar_icon(ui, t, icon::DOWN, "Différence suivante (F7)", false).clicked() {
                 c.step(1);
             }
         });
-        if icon_button(ui, t, icon::SWAP, "Échanger gauche et droite", false).clicked() {
+        if bar_icon(ui, t, icon::SWAP, "Échanger gauche et droite", false).clicked() {
             c.texts.swap(0, 1);
             c.names.swap(0, 1);
             c.current = None;

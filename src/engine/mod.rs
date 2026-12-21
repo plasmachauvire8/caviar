@@ -57,7 +57,7 @@ impl Default for Options {
             whole_word: false,
             detections: true,
             strict: false,
-            note: false,
+            note: true,
         }
     }
 }

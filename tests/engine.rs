@@ -21,7 +21,7 @@ impl Fix {
             kw: vec![],
             det: detectors::builtin(),
             ex: HashSet::from(["localhost".into()]),
-            opt: Options::default(),
+            opt: Options { note: false, ..Default::default() },
             map: Mapping::default(),
         }
     }
