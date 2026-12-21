@@ -42,7 +42,7 @@ panic = "abort"
 opt-level = 2
 
 [workspace]
-members = ["proxy"]
+members = ["proxy", "ia"]
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

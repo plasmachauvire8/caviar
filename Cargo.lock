@@ -535,6 +535,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "caviar-ia"
+version = "0.1.0"
+dependencies = [
+ "caviar",
+ "serde_json",
+ "tiny_http",
+ "ureq",
+]
+
+[[package]]
 name = "caviar-proxy"
 version = "0.1.0"
 dependencies = [

@@ -87,6 +87,19 @@ $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 
 **Detection relies on patterns: a value it misses is sent in clear.** Add your sensitive words as keywords, and use `--strict` to also replace what merely looks like a name.
 
+## Local AI analysis (preview)
+
+`caviar-ia` asks a local model, served by [Ollama](https://ollama.com), for the names no pattern describes: people, organizations, places, projects, machines, accounts. The model rewrites nothing: what it finds becomes keywords, in a file to review and then import. It is also a separate program: `cargo build --release -p caviar-ia`.
+
+```powershell
+caviar-ia report.txt
+```
+
+- Default model: `qwen2.5:7b-instruct`; use `--model <name>` for another.
+- The text goes to the model in clear: only a `127.0.0.1` address is accepted, and Ollama's remote models are refused.
+- The lists file contains the values in clear: delete it after use.
+- A model can miss a name or report one too many: reviewing is still needed.
+
 ## Security
 
 - Texts stay in memory, unless you choose to keep the history.

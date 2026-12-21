@@ -1,0 +1,17 @@
+[package]
+name = "caviar-ia"
+version = "0.1.0"
+edition = "2021"
+authors = ["Romain Chauviré"]
+license = "MIT"
+repository = "https://github.com/plasmachauvire8/caviar"
+description = "Repérage de noms par un modèle d'IA local, en complément des motifs de Caviar"
+publish = false
+
+[dependencies]
+caviar = { path = ".." }
+serde_json = "1"
+ureq = { version = "3", default-features = false }
+
+[dev-dependencies]
+tiny_http = "0.12"
