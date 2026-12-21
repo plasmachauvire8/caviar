@@ -1,4 +1,10 @@
 {
+  "Rechercher…": "Search…",
+  "Respecter la casse": "Match case",
+  "Résultat précédent (Maj+Entrée)": "Previous match (Shift+Enter)",
+  "Résultat suivant (Entrée)": "Next match (Enter)",
+  "Fermer la recherche (Échap)": "Close search (Esc)",
+  "Aucun résultat": "No match",
   "_name": "English",
   "_zero": "plural",
   "Original": "Original",

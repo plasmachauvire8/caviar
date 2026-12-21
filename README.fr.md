@@ -35,6 +35,7 @@ Les détections reposent sur des motifs : elles peuvent manquer une valeur. Reli
 | --- | --- |
 | `Ctrl+Entrée` | Anonymiser et copier |
 | `Ctrl+Maj+Entrée` | Restaurer et copier |
+| `Ctrl+F` | Rechercher dans les deux textes (`Entrée`, `Maj+Entrée` : suivant, précédent ; `Échap` : fermer) |
 | `Ctrl+1`, `Ctrl+2` | Anonymisation, Comparaison |
 | `Alt+1` à `Alt+4` | Mots-clés, Règles, Correspondances, Historique |
 | `F7`, `Maj+F7` | Différence suivante, précédente |

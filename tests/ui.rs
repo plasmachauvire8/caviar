@@ -276,6 +276,37 @@ fn reusing_a_history_item_adds_no_entry() {
     assert_eq!(b.app.workspace().history.len(), 4);
 }
 
+#[test]
+fn search_counts_steps_and_closes_in_both_modes() {
+    let mut b = Bench::new("find");
+    b.app.set_text(Side::Left, "user=marie\n".to_owned() + &"ligne\n".repeat(200) + "Marie from 10.1.2.3", None);
+    b.settle();
+    assert_eq!(b.app.search_status(), None);
+    b.key(Key::F, Modifiers::COMMAND);
+    b.write("marie");
+    // Les deux occurrences de l'original ; la copie anonymisée n'en garde qu'une en clair au plus.
+    let (at, total) = b.app.search_status().unwrap();
+    assert!(at == 1 && total >= 2, "{at}/{total}");
+    b.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(b.app.search_status(), Some((2, total)));
+    b.key(Key::Enter, Modifiers::SHIFT);
+    b.key(Key::Enter, Modifiers::SHIFT);
+    assert_eq!(b.app.search_status(), Some((total, total)), "en boucle");
+    let text = b.app.workspace().left.clone();
+    assert!(text.starts_with("user=marie"), "Entrée ne s'écrit pas dans le texte");
+    b.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(b.app.search_status(), None);
+
+    b.app.mode = Mode::Compare;
+    b.app.set_comparison("abc\nABC\n", "abc\n");
+    b.settle();
+    b.key(Key::F, Modifiers::COMMAND);
+    b.write("abc");
+    assert_eq!(b.app.search_status(), Some((1, 3)));
+    b.write("z");
+    assert_eq!(b.app.search_status(), Some((0, 0)));
+}
+
 /// Temps par image avec 1 Mo de texte : `cargo test --release -- --ignored --nocapture`
 #[test]
 #[ignore]

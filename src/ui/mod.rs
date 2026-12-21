@@ -2,6 +2,7 @@
 mod carets;
 mod compare;
 mod editor;
+mod find;
 mod modals;
 mod panels;
 mod theme;
@@ -137,6 +138,7 @@ pub struct App {
     history_due: Option<Instant>,
     panels: panels::State,
     theme_key: Option<bool>,
+    find: Option<find::Find>,
     last_activity: Instant,
 }
 
@@ -174,6 +176,7 @@ impl App {
             history_due: None,
             panels: Default::default(),
             theme_key: None,
+            find: None,
             last_activity: Instant::now(),
         };
         if let Some(e) = lang::errors().first() {
@@ -262,6 +265,7 @@ impl App {
         ctx.layer_painter(egui::LayerId::background()).rect_filled(ctx.content_rect(), 0.0, theme.back);
         self.top_bar(ctx, &theme);
         self.status_bar(ctx, &theme);
+        self.find_bar(ctx, &theme);
         if self.mode == Mode::Anonymize {
             self.side_panel(ctx, &theme);
             self.tool_window(ctx, &theme);
@@ -382,7 +386,7 @@ impl App {
         let c = &self.compare;
         let extra = c.texts.iter().chain(&c.names).cloned().collect();
         let saved = self.store.lock(&mut self.settings, &self.workspaces, self.active, extra);
-        self.toast = None;
+        (self.toast, self.find) = (None, None);
         if let Err(e) = saved {
             self.notify(trf!("Enregistrement impossible : {e}", e = e), true);
         }
@@ -562,6 +566,7 @@ impl App {
         if self.modal.is_some() {
             return;
         }
+        self.find_keys(ctx);
         let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
         let ctrl = Modifiers::COMMAND;
         if self.mode == Mode::Anonymize {

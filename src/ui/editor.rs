@@ -63,6 +63,11 @@ pub struct Editor {
     refocus: bool,
     /// Taille du texte à la dernière image : s'il change ailleurs, les curseurs sont périmés.
     seen_len: usize,
+    /// Résultats de la recherche, en caractères, et celui qui est choisi.
+    found: Arc<Vec<Range<usize>>>,
+    found_current: Option<usize>,
+    /// Le prochain défilement imposé compte comme un geste : l'autre volet suit.
+    report_force: bool,
 }
 
 pub enum MenuAction {
@@ -198,6 +203,30 @@ impl Editor {
         self.scroll_to(Vec2::new(self.offset.x, self.top(line) - h / 3.0));
     }
 
+    pub fn selection(&self) -> &str {
+        &self.selection
+    }
+
+    pub fn set_found(&mut self, found: Arc<Vec<Range<usize>>>, current: Option<usize>) {
+        (self.found, self.found_current) = (found, current);
+    }
+
+    /// Amène un caractère dans la vue, sans bouger s'il y est déjà.
+    pub fn show_char(&mut self, at: usize) {
+        let (Some((_, g)), Some(view)) = (&self.cache, self.view) else { return };
+        let r = g.pos_from_cursor(CCursor::new(at));
+        let mut to = self.offset;
+        if r.top() < to.y || r.bottom() > to.y + view.height() - 40.0 {
+            to.y = r.top() - view.height() / 3.0;
+        }
+        if r.left() < to.x || r.left() > to.x + view.width() - 60.0 {
+            to.x = r.left() - view.width() / 2.0;
+        }
+        let before = self.force;
+        self.scroll_to(to);
+        self.report_force = self.force != before;
+    }
+
     /// Ligne (fractionnaire) au point d'ancrage, et position de ce point dans la vue.
     /// L'ancre glisse du haut vers le bas de la vue : les deux extrémités restent alignées.
     pub fn anchor(&self) -> (f32, f32) {
@@ -299,6 +328,7 @@ impl Editor {
             self.refocus = true;
         }
         let (carets, column) = (&mut self.carets, &mut self.column);
+        let (found, found_current) = (&self.found, self.found_current);
 
         let mut scroll = ScrollArea::both().id_salt(id).auto_shrink(false);
         let forced = self.force.take();
@@ -332,6 +362,7 @@ impl Editor {
                 (Some(from), Some(to)) => middle_drag(ui, id, &edit, text, carets, column, (from, to), pressed, down),
                 _ => mouse(ui, id, &edit, text, carets, column, before),
             }
+            paint_found(ui, t, &edit.galley, edit.galley_pos, found, found_current);
             if carets.is_active() && ui.memory(|m| m.has_focus(id)) {
                 paint_carets(ui, t, &edit.galley, edit.galley_pos, text, carets);
                 // Échap quitte les curseurs multiples, pas l'éditeur.
@@ -363,7 +394,7 @@ impl Editor {
         self.view = Some(shown.inner_rect);
         self.max_offset = (shown.content_size - shown.inner_rect.size()).max(Vec2::ZERO);
         let new = shown.state.offset;
-        out.scrolled = forced.is_none() && (new - self.offset).length() > 0.5;
+        out.scrolled = (forced.is_none() || std::mem::take(&mut self.report_force)) && (new - self.offset).length() > 0.5;
         self.offset = new;
 
         // Bandes, sous le texte et sous les numéros.
@@ -681,6 +712,39 @@ fn column_carets(g: &Galley, text: &str, from: Pos2, to: Pos2) -> Vec<Caret> {
         out.reverse();
     }
     out
+}
+
+/// Surligne les résultats de recherche visibles.
+fn paint_found(ui: &Ui, t: &Theme, g: &Galley, origin: Pos2, found: &[Range<usize>], current: Option<usize>) {
+    if found.is_empty() {
+        return;
+    }
+    let clip = ui.clip_rect().y_range();
+    let mut start = 0;
+    for r in &g.rows {
+        let end = start + r.char_count_excluding_newline();
+        let y = egui::Rangef::new(origin.y + r.pos.y, origin.y + r.pos.y + r.size.y);
+        if y.min > clip.max {
+            break;
+        }
+        if y.intersects(clip) {
+            let x = |c: usize| origin.x + r.pos.x + r.x_offset(c - start);
+            let first = found.partition_point(|m| m.end <= start);
+            for (i, m) in found.iter().enumerate().skip(first).take_while(|(_, m)| m.start < end) {
+                let (a, b) = (m.start.max(start), m.end.min(end));
+                if a >= b {
+                    continue;
+                }
+                let rect = Rect::from_x_y_ranges(x(a)..=x(b), y);
+                let on = current == Some(i);
+                ui.painter().rect_filled(rect, 2.0, t.warn.gamma_multiply(if on { 0.45 } else { 0.22 }));
+                if on {
+                    ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.5_f32, t.warn), StrokeKind::Outside);
+                }
+            }
+        }
+        start += r.char_count_including_newline();
+    }
 }
 
 fn paint_carets(ui: &Ui, t: &Theme, g: &Galley, origin: Pos2, text: &str, carets: &Carets) {

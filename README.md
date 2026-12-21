@@ -35,6 +35,7 @@ Detection relies on patterns and can miss a value. Review the result before shar
 | --- | --- |
 | `Ctrl+Enter` | Anonymize and copy |
 | `Ctrl+Shift+Enter` | Restore and copy |
+| `Ctrl+F` | Search both texts (`Enter`, `Shift+Enter`: next, previous; `Esc`: close) |
 | `Ctrl+1`, `Ctrl+2` | Anonymize, Compare |
 | `Alt+1` to `Alt+4` | Keywords, Rules, Mappings, History |
 | `F7`, `Shift+F7` | Next, previous difference |
