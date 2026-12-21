@@ -1,9 +1,9 @@
 //! Rail, panneaux de gauche (mots-clés, règles, correspondances, historique) et volet du bas.
-use super::theme::{bold, icons, Theme};
+use super::theme::{bold, icons, Theme, GAP, RADIUS};
 use super::widgets::{elide, field, icon, icon_button, primary, row, section, segmented, small_icon, switch};
 use super::{modals::Modal, App, Panel, Tool, PANELS};
 use crate::engine::{Keyword, Kind};
-use crate::model::{now, HistoryItem, Style};
+use crate::model::{now, HistoryItem};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Context, CornerRadius, FontId, Frame, Id, Key, Margin, Rect, RichText, ScrollArea, Stroke, Ui, UiBuilder};
 
 #[derive(Default)]
@@ -55,28 +55,8 @@ fn empty(ui: &mut Ui, t: &Theme, text: &str) {
 
 impl App {
     pub(super) fn side_panel(&mut self, ctx: &Context, t: &Theme) {
-        if t.style == Style::Zen {
-            // Aucune navigation visible : le panneau flotte au-dessus du texte.
-            let Some(panel) = self.panel else { return };
-            let h = ctx.content_rect().height() - 100.0;
-            egui::Area::new(Id::new("zen")).fixed_pos(pos2(12.0, 44.0)).order(egui::Order::Middle).show(ctx, |ui| {
-                Frame::popup(ui.style()).fill(t.panel).inner_margin(10).show(ui, |ui| {
-                    ui.set_width(290.0);
-                    ui.set_height(h);
-                    let mut p = panel;
-                    let items = PANELS.map(|(p, _, name, _)| (p, if name.len() > 12 { "Valeurs" } else { name }));
-                    ui.horizontal(|ui| {
-                        if segmented(ui, t, &mut p, &items) {
-                            (self.panel, self.last_panel) = (Some(p), p);
-                        }
-                    });
-                    self.panel_body(ui, t, p);
-                });
-            });
-            return;
-        }
         let rail = Frame::new().fill(t.back).inner_margin(Margin::symmetric(6, 4));
-        egui::SidePanel::left("rail").frame(rail).exact_width(40.0).resizable(false).show_separator_line(t.style == Style::Plat).show(ctx, |ui| {
+        egui::SidePanel::left("rail").frame(rail).exact_width(40.0).resizable(false).show_separator_line(false).show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             for (i, (p, glyph, name, _)) in PANELS.into_iter().enumerate() {
                 if icon_button(ui, t, glyph, &format!("{name} (Alt+{})", i + 1), self.panel == Some(p)).clicked() {
@@ -85,10 +65,10 @@ impl App {
             }
         });
         let Some(panel) = self.panel else { return };
-        let outer = Margin { right: t.gap as i8, ..Margin::ZERO };
-        let frame = Frame::new().fill(t.panel).corner_radius(CornerRadius::same(t.radius)).inner_margin(10).outer_margin(outer);
+        let outer = Margin { right: GAP as i8, ..Margin::ZERO };
+        let frame = Frame::new().fill(t.panel).corner_radius(CornerRadius::same(RADIUS)).inner_margin(10).outer_margin(outer);
         let side = egui::SidePanel::left("side").frame(frame).default_width(260.0).width_range(210.0..=460.0);
-        side.show_separator_line(t.style == Style::Plat).show(ctx, |ui| {
+        side.show_separator_line(false).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let name = PANELS.iter().find(|p| p.0 == panel).unwrap().2;
                 ui.label(RichText::new(name).family(bold()).size(14.0));
@@ -334,11 +314,11 @@ impl App {
 
     pub(super) fn tool_window(&mut self, ctx: &Context, t: &Theme) {
         let Some(mut tool) = self.tool else { return };
-        let g = t.gap as i8;
+        let g = GAP as i8;
         let outer = Margin { left: 0, right: g, top: g, bottom: 0 };
-        let frame = Frame::new().fill(t.panel).corner_radius(CornerRadius::same(t.radius)).inner_margin(10).outer_margin(outer);
+        let frame = Frame::new().fill(t.panel).corner_radius(CornerRadius::same(RADIUS)).inner_margin(10).outer_margin(outer);
         let p = egui::TopBottomPanel::bottom("tool").frame(frame).resizable(true).default_height(210.0).height_range(110.0..=520.0);
-        p.show_separator_line(t.style != Style::Ilots).show(ctx, |ui| {
+        p.show_separator_line(false).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let review = format!("À vérifier ({})", self.suspects.len());
                 if segmented(ui, t, &mut tool, &[(Tool::Replacements, "Remplacements"), (Tool::Review, &review)]) {

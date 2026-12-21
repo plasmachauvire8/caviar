@@ -1,9 +1,11 @@
 //! Éditeur de texte : numéros de ligne fixes, surlignage, bandes de couleur, défilement pilotable.
-use super::theme::Theme;
+use super::carets::{Caret, Carets, Move};
+use super::theme::{Theme, LINE_HEIGHT};
 use crate::engine::Kind;
 use eframe::egui::{
     self,
-    text::{CCursor, LayoutJob, LayoutSection},
+    text::{CCursor, CCursorRange, LayoutJob, LayoutSection},
+    text_edit::TextEditState,
     Align2, Color32, FontId, Galley, Id, Margin, Pos2, Rect, ScrollArea, Shape, Stroke, StrokeKind, TextBuffer, TextEdit,
     TextFormat, Ui, Vec2,
 };
@@ -52,6 +54,11 @@ pub struct Editor {
     force: Option<Vec2>,
     selection: String,
     menu_text: String,
+    carets: Carets,
+    /// Point de départ d'une sélection en colonne, dans le repère du texte.
+    column: Option<Pos2>,
+    /// Taille du texte à la dernière image : s'il change ailleurs, les curseurs sont périmés.
+    seen_len: usize,
 }
 
 pub enum MenuAction {
@@ -96,7 +103,7 @@ fn build_job(text: &str, marks: &[Mark], look: &Look, wrap_width: f32) -> Layout
         font_id: font.clone(),
         color,
         background,
-        line_height: Some((look.font_size * t.line_height).round()),
+        line_height: Some((look.font_size * LINE_HEIGHT).round()),
         valign: egui::Align::Center,
         ..Default::default()
     };
@@ -250,7 +257,7 @@ impl Editor {
                 revision,
                 width.to_bits(),
                 look.font_size.to_bits(),
-                (look.highlight, t.dark, t.line_height.to_bits()),
+                (look.highlight, t.dark),
                 ui.ctx().pixels_per_point().to_bits(),
             ));
             if let Some((k, g)) = cache.as_ref() {
@@ -263,6 +270,16 @@ impl Editor {
             *cache = Some((key, g.clone()));
             g
         };
+
+        if self.carets.is_active() && (self.seen_len != text.len() || !self.carets.is_valid(text)) {
+            self.carets.clear();
+        }
+        let before = ui.ctx().memory(|m| m.has_focus(id)).then(|| cursor_bytes(ui, id, text)).flatten();
+        let typed = keys(ui, id, &mut self.carets, text);
+        if let Some(c) = self.carets.main() {
+            place_cursor(ui, id, text, c.head, c.head);
+        }
+        let (carets, column) = (&mut self.carets, &mut self.column);
 
         let mut scroll = ScrollArea::both().id_salt(id).auto_shrink(false);
         let forced = self.force.take();
@@ -283,11 +300,26 @@ impl Editor {
                 .hint_text(egui::RichText::new(hint).color(t.muted).font(FontId::proportional(13.0)))
                 .layouter(&mut layouter)
                 .show(ui);
+            if typed.moved {
+                if let Some(c) = carets.main() {
+                    let at = text.get(..c.head).map_or(0, |s| s.chars().count());
+                    let r = edit.galley.pos_from_cursor(CCursor::new(at)).translate(edit.galley_pos.to_vec2());
+                    ui.scroll_to_rect(r.expand(12.0), None);
+                }
+            }
+            mouse(ui, id, &edit, text, carets, column, before);
+            if carets.is_active() && ui.memory(|m| m.has_focus(id)) {
+                paint_carets(ui, t, &edit.galley, edit.galley_pos, text, carets);
+                // Échap quitte les curseurs multiples, pas l'éditeur.
+                let keep = egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true };
+                ui.memory_mut(|m| m.set_focus_lock_filter(id, keep));
+            }
             (edit, bg, ui.painter().clone())
         });
         let (edit, bg, painter) = shown.inner;
         let (galley, origin, resp) = (edit.galley, edit.galley_pos, edit.response);
-        out.changed = resp.changed();
+        out.changed = resp.changed() || typed.changed;
+        self.seen_len = text.len();
 
         // Lignes logiques (une ligne repliée compte pour une).
         let key = self.cache.as_ref().map_or(0, |c| c.0);
@@ -328,7 +360,7 @@ impl Editor {
             let from = self.line_at(self.offset.y - 40.0) as usize;
             for i in from..self.line_count() {
                 let (a, b) = (self.tops[i], self.tops[i + 1]);
-                let row_h = (look.font_size * t.line_height).round();
+                let row_h = (look.font_size * LINE_HEIGHT).round();
                 let y = origin.y + a + row_h / 2.0;
                 if y > full.bottom() + row_h {
                     break;
@@ -403,6 +435,230 @@ impl Editor {
             }
         });
         out
+    }
+}
+
+#[derive(Default)]
+struct Typed {
+    changed: bool,
+    moved: bool,
+}
+
+/// Sélection ordinaire d'egui, en octets.
+fn cursor_bytes(ui: &Ui, id: Id, text: &str) -> Option<Caret> {
+    let r = TextEditState::load(ui.ctx(), id)?.cursor.char_range()?;
+    Some(Caret::new(byte_of(text, r.secondary.index), byte_of(text, r.primary.index)))
+}
+
+fn place_cursor(ui: &Ui, id: Id, text: &str, anchor: usize, head: usize) {
+    let at = |b: usize| CCursor::new(text.get(..b).map_or(0, |s| s.chars().count()));
+    let mut s = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+    s.cursor.set_char_range(Some(CCursorRange::two(at(anchor), at(head))));
+    s.store(ui.ctx(), id);
+}
+
+/// Applique le clavier à tous les curseurs, avant que l'éditeur d'egui ne le voie.
+fn keys(ui: &Ui, id: Id, carets: &mut Carets, text: &mut String) -> Typed {
+    use egui::{Event, Key};
+    let mut done = Typed::default();
+    if !carets.is_active() || !ui.memory(|m| m.has_focus(id)) {
+        return done;
+    }
+    let events = ui.input_mut(|i| std::mem::take(&mut i.events));
+    let mut rest = Vec::with_capacity(events.len());
+    let mut leave = None;
+    for e in events {
+        if leave.is_some() {
+            rest.push(e);
+            continue;
+        }
+        match &e {
+            Event::Text(s) | Event::Ime(egui::ImeEvent::Commit(s)) => {
+                // Entrée et Tab arrivent aussi comme touches.
+                if !s.is_empty() && s != "\n" && s != "\r" {
+                    done.changed |= carets.insert(text, s);
+                    done.moved = true;
+                }
+            }
+            Event::Paste(s) => {
+                done.changed |= carets.paste(text, &s.replace("\r\n", "\n"));
+                done.moved = true;
+            }
+            Event::Copy | Event::Cut => {
+                let s = carets.selected(text);
+                if !s.is_empty() {
+                    ui.ctx().copy_text(s);
+                    if matches!(e, Event::Cut) {
+                        done.changed |= carets.delete_selected(text);
+                        done.moved = true;
+                    }
+                }
+            }
+            Event::Key { key, pressed: true, modifiers: m, .. } => {
+                let word = m.command && !m.alt; // Ctrl+Alt : AltGr
+                let go = match key {
+                    Key::ArrowLeft => Some(if word { Move::WordLeft } else { Move::Left }),
+                    Key::ArrowRight => Some(if word { Move::WordRight } else { Move::Right }),
+                    Key::ArrowUp => Some(Move::Up),
+                    Key::ArrowDown => Some(Move::Down),
+                    Key::Home if !word => Some(Move::Home),
+                    Key::End if !word => Some(Move::End),
+                    _ => None,
+                };
+                done.moved = true;
+                match key {
+                    _ if go.is_some() => carets.go(text, go.unwrap(), m.shift),
+                    Key::Backspace => done.changed |= carets.delete(text, if word { Move::WordLeft } else { Move::Left }),
+                    Key::Delete => done.changed |= carets.delete(text, if word { Move::WordRight } else { Move::Right }),
+                    Key::Enter if !word => done.changed |= carets.insert(text, "\n"),
+                    Key::Tab if !word && !m.shift => done.changed |= carets.insert(text, "\t"),
+                    Key::Escape => leave = Some(false),
+                    // Annuler, tout sélectionner, début ou fin du texte : retour au curseur ordinaire.
+                    Key::Z | Key::Y | Key::A | Key::Home | Key::End if word => leave = Some(true),
+                    _ => {
+                        done.moved = false;
+                        rest.push(e.clone());
+                    }
+                }
+                if leave == Some(true) {
+                    rest.push(e.clone());
+                }
+            }
+            _ => rest.push(e),
+        }
+    }
+    ui.input_mut(|i| i.events = rest);
+    if leave.is_some() {
+        if let Some(c) = carets.main() {
+            place_cursor(ui, id, text, c.anchor, c.head);
+        }
+        carets.clear();
+    }
+    done
+}
+
+/// Alt+clic ajoute ou retire un curseur ; Alt+glisser sélectionne une colonne.
+fn mouse(
+    ui: &Ui,
+    id: Id,
+    edit: &egui::text_edit::TextEditOutput,
+    text: &str,
+    carets: &mut Carets,
+    column: &mut Option<Pos2>,
+    before: Option<Caret>,
+) {
+    // Windows rapporte AltGr comme Ctrl+Alt : il sert à écrire, pas à cliquer.
+    let (alt, pressed) = ui.input(|i| (i.modifiers.alt && !i.modifiers.ctrl, i.pointer.primary_pressed()));
+    if !alt && column.is_none() {
+        if pressed && edit.response.contains_pointer() {
+            carets.clear();
+        }
+        return;
+    }
+    // Posé au-dessus de l'éditeur, qui ne déplace donc pas son propre curseur.
+    let r = ui.interact(edit.response.rect.intersect(ui.clip_rect()), id.with("carets"), egui::Sense::click_and_drag());
+    let r = r.on_hover_cursor(egui::CursorIcon::Crosshair);
+    let Some(p) = r.interact_pointer_pos().map(|p| p - edit.galley_pos.to_vec2()) else {
+        *column = None;
+        return;
+    };
+    if r.clicked() {
+        if !carets.is_active() {
+            carets.set(before.into_iter().collect());
+        }
+        carets.toggle(byte_of(text, edit.galley.cursor_from_pos(p.to_vec2()).index));
+    }
+    if r.drag_started() {
+        *column = ui.input(|i| i.pointer.press_origin()).map(|o| o - edit.galley_pos.to_vec2());
+    }
+    if let (Some(from), true) = (*column, r.dragged()) {
+        carets.set(column_carets(&edit.galley, text, from, p));
+        ui.scroll_to_rect(Rect::from_center_size(p + edit.galley_pos.to_vec2(), Vec2::splat(4.0)), None);
+    }
+    if r.drag_stopped() {
+        *column = None;
+    }
+    if r.clicked() || r.dragged() || r.drag_stopped() {
+        ui.memory_mut(|m| m.request_focus(id));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Un curseur par ligne affichée entre deux points ; le principal est sur la ligne d'arrivée.
+fn column_carets(g: &Galley, text: &str, from: Pos2, to: Pos2) -> Vec<Caret> {
+    let (y0, y1) = (from.y.min(to.y), from.y.max(to.y));
+    let mut chars = Vec::new();
+    let mut start = 0;
+    for r in &g.rows {
+        let (top, bottom) = (r.pos.y, r.pos.y + r.size.y);
+        if bottom > y0 && top <= y1 {
+            let at = |x: f32| start + r.char_at(x - r.pos.x);
+            chars.push((at(from.x), at(to.x)));
+        }
+        start += r.char_count_including_newline();
+    }
+    // Conversion en octets en un seul parcours : les lignes sont dans l'ordre.
+    let mut it = text.char_indices().map(|(i, _)| i).chain([text.len()]).enumerate().peekable();
+    let mut byte = |n: usize| {
+        while it.peek().is_some_and(|(k, _)| *k < n) {
+            it.next();
+        }
+        it.peek().map_or(text.len(), |(_, b)| *b)
+    };
+    let mut out: Vec<Caret> = chars
+        .into_iter()
+        .map(|(a, h)| {
+            let (lo, hi) = (byte(a.min(h)), byte(a.max(h)));
+            if a <= h { Caret::new(lo, hi) } else { Caret::new(hi, lo) }
+        })
+        .collect();
+    // Les lignes trop courtes ne comptent que si rien n'est sélectionné ailleurs.
+    if out.iter().any(|c| !c.is_empty()) {
+        out.retain(|c| !c.is_empty());
+    }
+    if to.y < from.y {
+        out.reverse();
+    }
+    out
+}
+
+fn paint_carets(ui: &Ui, t: &Theme, g: &Galley, origin: Pos2, text: &str, carets: &Carets) {
+    // Octets vers caractères, en un parcours des bornes triées.
+    let mut edges: Vec<usize> = carets.all().iter().flat_map(|c| [c.anchor, c.head]).collect();
+    edges.sort_unstable();
+    edges.dedup();
+    let (mut n, mut last) = (0, 0);
+    let chars: Vec<usize> = edges
+        .iter()
+        .map(|b| {
+            n += text[last..*b].chars().count();
+            last = *b;
+            n
+        })
+        .collect();
+    let char_of = |b: usize| chars[edges.binary_search(&b).unwrap()];
+    let list: Vec<_> = carets.all().iter().map(|c| (char_of(c.range().start), char_of(c.range().end), char_of(c.head))).collect();
+    let clip = ui.clip_rect().y_range();
+    let fill = t.accent.gamma_multiply(0.35);
+    let mut start = 0;
+    for (k, r) in g.rows.iter().enumerate() {
+        let end = start + r.char_count_excluding_newline();
+        let y = egui::Rangef::new(origin.y + r.pos.y, origin.y + r.pos.y + r.size.y);
+        if y.intersects(clip) {
+            // Au bord d'une ligne repliée, le curseur appartient à la ligne suivante.
+            let wrapped = !r.ends_with_newline && k + 1 < g.rows.len();
+            let x = |c: usize| origin.x + r.pos.x + r.x_offset(c - start);
+            for (a, b, head) in &list {
+                let (s, e) = ((*a).max(start), (*b).min(end));
+                if s < e {
+                    ui.painter().rect_filled(Rect::from_x_y_ranges(x(s)..=x(e), y), 0.0, fill);
+                }
+                if *head >= start && (*head < end || *head == end && !wrapped) {
+                    ui.painter().vline(x(*head), y, Stroke::new(1.5_f32, t.accent));
+                }
+            }
+        }
+        start += r.char_count_including_newline();
     }
 }
 

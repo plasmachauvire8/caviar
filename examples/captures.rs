@@ -1,6 +1,6 @@
 //! Captures de l'interface avec des données fictives : `cargo run --example captures -- <dossier>`
 use caviar::engine::Keyword;
-use caviar::model::{Store, Style, Tone};
+use caviar::model::{Store, Tone};
 use caviar::ui::{App, Mode, Panel, Tool};
 use eframe::egui;
 
@@ -28,19 +28,17 @@ const STEPS: [Step; 8] = [
         a.set_comparison(&(A.to_owned() + &"ligne commune\n".repeat(30)), &(B.to_owned() + &"ligne commune\n".repeat(30)));
     }),
     ("5-comparaison-sombre", |a| a.settings_mut().tone = Tone::Sombre),
-    ("6-plat", |a| {
+    ("6-correspondances", |a| {
         a.mode = Mode::Anonymize;
         (a.panel, a.tool) = (Some(Panel::Mapping), None);
-        a.settings_mut().style = Style::Plat;
     }),
-    ("7-zen-clair", |a| {
-        a.panel = Some(Panel::Keywords);
-        (a.settings_mut().style, a.settings_mut().tone) = (Style::Zen, Tone::Clair);
-    }),
-    ("8-reglages", |a| {
-        a.settings_mut().style = Style::Ilots;
+    ("7-reglages", |a| {
         a.panel = None;
         a.open_settings();
+    }),
+    ("8-coffre", |a| {
+        a.set_pin("", "123456").unwrap();
+        a.age(std::time::Duration::from_secs(1200));
     }),
 ];
 
@@ -52,6 +50,25 @@ struct Shots {
 }
 
 impl eframe::App for Shots {
+    /// Première étape : une vraie sélection en colonne, à la souris.
+    fn raw_input_hook(&mut self, _: &egui::Context, raw: &mut egui::RawInput) {
+        if self.step != 0 || !(5..=13).contains(&self.frame) {
+            return;
+        }
+        let modifiers = egui::Modifiers::ALT;
+        let (a, b) = (egui::pos2(202.0, 92.0), egui::pos2(260.0, 252.0));
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
+        raw.modifiers = modifiers;
+        raw.focused = true;
+        raw.events = match self.frame {
+            5 => vec![egui::Event::PointerMoved(a)],
+            7 => vec![button(a, true)],
+            9 | 11 => vec![egui::Event::PointerMoved(a.lerp(b, (self.frame - 7) as f32 / 4.0))],
+            13 => vec![button(b, false)],
+            _ => vec![],
+        };
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if self.frame == 0 {
             STEPS[self.step].1(&mut self.app);

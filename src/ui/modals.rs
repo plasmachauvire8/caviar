@@ -4,7 +4,7 @@ use super::widgets::{field, icon, primary, section, segmented, small_icon, switc
 use super::App;
 use crate::engine::detectors::{self, Detector};
 use crate::engine::validate::Check;
-use crate::model::{now, Protection, Style, Tone, Workspace};
+use crate::model::{now, Protection, Tone, Unlocked, Workspace};
 use eframe::egui::{self, Context, Id, Key, RichText, ScrollArea, TextEdit, Ui};
 use zeroize::Zeroize;
 
@@ -17,7 +17,8 @@ pub enum Naming {
 
 pub enum Modal {
     Unlock { pin: String, error: String },
-    NewPin { pin: String, again: String, error: String },
+    /// `current` : PIN actuel, demandé pour un changement.
+    NewPin { current: Option<String>, pin: String, again: String, error: String },
     Settings,
     Name { kind: Naming, text: String },
     DeleteWorkspace,
@@ -29,8 +30,8 @@ impl Modal {
     pub fn unlock() -> Self {
         Self::Unlock { pin: String::new(), error: String::new() }
     }
-    pub fn new_pin() -> Self {
-        Self::NewPin { pin: String::new(), again: String::new(), error: String::new() }
+    pub fn new_pin(change: bool) -> Self {
+        Self::NewPin { current: change.then(String::new), pin: String::new(), again: String::new(), error: String::new() }
     }
     pub fn name(kind: Naming, text: &str) -> Self {
         Self::Name { kind, text: text.into() }
@@ -61,18 +62,34 @@ fn title(ui: &mut Ui, text: &str) {
     ui.add_space(6.0);
 }
 
-fn secret(ui: &mut Ui, text: &mut String, hint: &str, first: bool) -> bool {
-    let r = ui.add(TextEdit::singleline(text).password(true).hint_text(hint).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
-    if first && ui.memory(|m| m.focused().is_none()) {
+/// Entrée dans ce champ ? Lu avant de rendre le focus, qui effacerait l'information.
+fn submitted(ui: &Ui, r: &egui::Response, focus: bool) -> bool {
+    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    if focus && ui.memory(|m| m.focused().is_none()) {
         r.request_focus();
     }
-    r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+    enter
+}
+
+const PIN: &str = "PIN";
+const PIN_CURRENT: &str = "PIN actuel";
+const PIN_NEW: &str = "Nouveau PIN ou phrase, 6 caractères au moins";
+const PIN_AGAIN: &str = "Répéter";
+
+fn pin_id(hint: &str) -> Id {
+    Id::new(("pin", hint))
+}
+
+fn secret(ui: &mut Ui, text: &mut String, hint: &str, first: bool) -> bool {
+    let r = ui.add(TextEdit::singleline(text).id(pin_id(hint)).password(true).hint_text(hint).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
+    submitted(ui, &r, first)
 }
 
 /// Boutons alignés à droite : (confirmé, annulé).
 fn buttons(ui: &mut Ui, t: &Theme, ok: &str, enabled: bool, cancel: &str) -> (bool, bool) {
     ui.add_space(8.0);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    let size = egui::vec2(ui.available_width(), 28.0);
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let a = ui.add_enabled_ui(enabled, |ui| primary(ui, t, ok).clicked()).inner;
         (a, ui.button(cancel).clicked())
     })
@@ -88,19 +105,26 @@ impl App {
             _ => 340.0,
         };
         let frame = egui::Frame::popup(&ctx.style()).fill(t.panel).inner_margin(18).corner_radius(12);
-        let resp = egui::Modal::new(Id::new("modal")).frame(frame).show(ctx, |ui| {
+        let resp = egui::Modal::new(Id::new(("modal", std::mem::discriminant(&modal)))).frame(frame).show(ctx, |ui| {
             ui.set_width(width);
             self.modal_body(ui, t, &mut modal)
         });
-        let next = if resp.should_close() && matches!(resp.inner, Next::Stay) { Next::Close } else { resp.inner };
+        // Le coffre ne se contourne pas d'un clic à côté.
+        let dismissed = resp.should_close() && !matches!(modal, Modal::Unlock { .. });
+        let next = if dismissed && matches!(resp.inner, Next::Stay) { Next::Close } else { resp.inner };
         if !matches!(next, Next::Stay) {
             // Les PIN saisis ne restent pas en mémoire.
             if let Modal::Unlock { pin, .. } = &mut modal {
                 pin.zeroize();
             }
-            if let Modal::NewPin { pin, again, .. } = &mut modal {
+            if let Modal::NewPin { current, pin, again, .. } = &mut modal {
+                current.zeroize();
                 pin.zeroize();
                 again.zeroize();
+            }
+            // egui garde sinon une copie de la saisie pour « Annuler ».
+            for hint in [PIN, PIN_CURRENT, PIN_NEW, PIN_AGAIN] {
+                ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(pin_id(hint)));
             }
         }
         match next {
@@ -114,7 +138,7 @@ impl App {
         match modal {
             Modal::Unlock { pin, error } => {
                 title(ui, "Ouvrir le coffre");
-                let enter = secret(ui, pin, "PIN", true);
+                let enter = secret(ui, pin, PIN, true);
                 if !error.is_empty() {
                     ui.label(RichText::new(&*error).color(t.warn));
                 }
@@ -125,13 +149,20 @@ impl App {
                 }
                 if (ok || enter) && !pin.is_empty() {
                     match self.store.unlock(pin, &mut self.settings) {
-                        Ok((mut list, active)) => {
-                            // Le texte déjà saisi suit dans l'espace ouvert.
+                        Ok(Unlocked { workspaces: mut list, active, extra }) => {
+                            // Le travail fait coffre fermé suit dans l'espace ouvert, sans rien y écraser.
                             let old = &self.workspaces[self.active];
                             let w = &mut list[active];
-                            (w.left, w.right, w.from_left) = (old.left.clone(), old.right.clone(), old.from_left);
+                            if w.left.is_empty() && w.right.is_empty() {
+                                (w.left, w.right, w.from_left) = (old.left.clone(), old.right.clone(), old.from_left);
+                            } else {
+                                w.push_history(if old.from_left { &old.left } else { &old.right }, old.from_left);
+                            }
                             w.keywords.extend(old.keywords.iter().filter(|k| !w.keywords.contains(k)).cloned().collect::<Vec<_>>());
                             self.workspaces = list;
+                            if let Some(extra) = extra {
+                                self.restore_comparison(extra);
+                            }
                             self.activate(active);
                             return Next::Close;
                         }
@@ -142,12 +173,16 @@ impl App {
                     }
                 }
             }
-            Modal::NewPin { pin, again, error } => {
-                title(ui, "Définir le PIN du coffre");
+            Modal::NewPin { current, pin, again, error } => {
+                title(ui, if current.is_some() { "Changer le PIN du coffre" } else { "Définir le PIN du coffre" });
                 ui.label(RichText::new("Le PIN chiffre mots-clés, espaces et exclusions. Il n'est pas récupérable.").color(t.muted));
                 ui.add_space(4.0);
-                secret(ui, pin, "PIN, 4 caractères au moins", true);
-                let enter = secret(ui, again, "Répéter le PIN", false);
+                if let Some(c) = current {
+                    secret(ui, c, PIN_CURRENT, true);
+                }
+                secret(ui, pin, PIN_NEW, current.is_none());
+                let enter = secret(ui, again, PIN_AGAIN, false);
+                ui.label(RichText::new("Une phrase de plusieurs mots résiste bien mieux que des chiffres.").color(t.muted).size(12.0));
                 if !error.is_empty() {
                     ui.label(RichText::new(&*error).color(t.warn));
                 }
@@ -156,12 +191,12 @@ impl App {
                     return Next::Close;
                 }
                 if ok || enter {
-                    if pin.chars().count() < 4 {
-                        *error = "4 caractères au moins.".into();
+                    if pin.chars().count() < 6 {
+                        *error = "6 caractères au moins.".into();
                     } else if pin != again {
                         *error = "Les deux saisies diffèrent.".into();
                     } else {
-                        match self.store.set_pin(pin) {
+                        match self.store.set_pin(current.as_deref().unwrap_or(""), pin) {
                             Ok(()) => {
                                 self.notify("Données chiffrées et enregistrées", false);
                                 self.save();
@@ -175,10 +210,7 @@ impl App {
             Modal::Name { kind, text } => {
                 title(ui, ["Nouvel espace", "Dupliquer l'espace", "Renommer l'espace"][*kind as usize]);
                 let r = field(ui, text, "Nom, ex. Client A", ui.available_width() - 16.0);
-                if ui.memory(|m| m.focused().is_none()) {
-                    r.request_focus();
-                }
-                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                let enter = submitted(ui, &r, true);
                 let ready = !text.trim().is_empty();
                 let (ok, cancel) = buttons(ui, t, "Valider", ready, "Annuler");
                 if ready && (ok || enter) {
@@ -318,12 +350,9 @@ impl App {
             let s = &mut self.settings;
             section(ui, t, "Apparence");
             ui.horizontal(|ui| {
-                segmented(ui, t, &mut s.style, &[(Style::Ilots, "Îlots"), (Style::Plat, "Plat"), (Style::Zen, "Zen")]);
+                ui.label("Thème");
                 segmented(ui, t, &mut s.tone, &[(Tone::Systeme, "Système"), (Tone::Clair, "Clair"), (Tone::Sombre, "Sombre")]);
             });
-            if s.style == Style::Zen {
-                ui.label(RichText::new("Zen masque la navigation : Ctrl+K affiche les panneaux.").color(t.muted).size(12.0));
-            }
             ui.horizontal(|ui| {
                 ui.label("Taille du texte");
                 ui.add(egui::Slider::new(&mut s.font_size, 9.0..=22.0).step_by(1.0).fixed_decimals(0));
@@ -368,8 +397,15 @@ impl App {
                 Protection::Sealed => "Changer le PIN…",
                 _ => "Définir un PIN…",
             };
+            ui.horizontal(|ui| {
+                ui.label("Verrouiller après inactivité (0 = jamais)");
+                ui.add(egui::DragValue::new(&mut self.settings.lock_after).range(0..=1440).speed(0.2).suffix(" min"));
+            });
+            if p != Protection::Sealed {
+                ui.label(RichText::new("Le verrouillage demande un PIN et un coffre ouvert.").color(t.muted).size(12.0));
+            }
             if ui.button(label).clicked() {
-                next = Next::Open(if p == Protection::Locked { Modal::unlock() } else { Modal::new_pin() });
+                next = Next::Open(if p == Protection::Locked { Modal::unlock() } else { Modal::new_pin(p == Protection::Sealed) });
             }
 
             section(ui, t, "Raccourcis");
@@ -377,6 +413,9 @@ impl App {
                 for (k, v) in [
                     ("Ctrl+Entrée", "Anonymiser et copier"),
                     ("Ctrl+Maj+Entrée", "Restaurer et copier"),
+                    ("Alt+clic", "Ajouter ou retirer un curseur"),
+                    ("Alt+glisser", "Sélectionner une colonne"),
+                    ("Ctrl+L", "Verrouiller le coffre"),
                     ("Ctrl+1, Ctrl+2", "Anonymisation, Comparaison"),
                     ("Alt+1 à Alt+4", "Panneaux de gauche"),
                     ("Ctrl+K", "Afficher ou masquer le panneau"),

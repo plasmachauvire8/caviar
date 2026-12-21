@@ -206,20 +206,105 @@ fn vault_never_writes_clear_secrets() {
     };
     l.store.save(&st, &ws, 0).unwrap();
     clean();
-    l.store.set_pin("1234").unwrap();
+    l.store.set_pin("", "123456").unwrap();
     l.store.save(&st, &ws, 0).unwrap();
     clean();
 
+    drop(l);
     let mut l = Store::load_from(path.clone());
     assert!(l.store.is_locked());
     assert!(l.store.unlock("0000", &mut l.settings).is_err());
     // Fermé : enregistrer ne doit pas perdre le coffre.
     l.store.save(&l.settings, &l.workspaces, 0).unwrap();
+    drop(l);
     let mut l = Store::load_from(path.clone());
-    let (ws, _) = l.store.unlock("1234", &mut l.settings).unwrap();
+    let ws = l.store.unlock("123456", &mut l.settings).unwrap().workspaces;
     assert_eq!((ws[0].name.as_str(), ws[0].keywords[0].find.as_str()), ("Client Z", "motsecret"));
     assert!(l.settings.exclusions.contains(&"exclusecret".into()));
+    drop(l);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("caviar-{name}-{}", std::process::id())).join("caviar.json")
+}
+
+#[test]
+fn locking_keeps_the_session_encrypted() {
+    let path = scratch("lock");
+    let mut l = Store::load_from(path.clone());
+    let mut w = Workspace::new("Client Z");
+    (w.left, w.right) = ("texte clair".into(), "texte masqué".into());
+    w.push_history("ancien", true);
+    let mut st = Settings::default();
+    st.exclusions.push("exclusecret".into());
+    assert!(l.store.lock(&mut st, std::slice::from_ref(&w), 0, vec![]).is_err(), "sans PIN, pas de verrou");
+    l.store.set_pin("", "123456").unwrap();
+    l.store.lock(&mut st, &[w], 0, vec!["comparé".into()]).unwrap();
+    assert_eq!(st.exclusions, ["localhost"]);
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(!raw.contains("texte") && !raw.contains("exclusecret"));
+    assert!(l.store.set_pin("", "654321").is_err(), "pas de nouveau PIN coffre fermé");
+    assert!(l.store.unlock("000000", &mut st).is_err());
+    let u = l.store.unlock("123456", &mut st).unwrap();
+    assert_eq!((u.workspaces[0].left.as_str(), u.workspaces[0].history.len()), ("texte clair", 1));
+    assert_eq!(u.extra.unwrap(), ["comparé"]);
+    assert!(st.exclusions.contains(&"exclusecret".into()));
+    // Changer de PIN demande l'actuel.
+    assert!(l.store.set_pin("mauvais", "654321").is_err());
+    l.store.set_pin("123456", "654321").unwrap();
+    l.store.save(&st, &u.workspaces, 0).unwrap();
+    drop(l);
+    // Ni textes ni historique sur le disque : ils n'étaient pas à mémoriser.
+    let mut l = Store::load_from(path.clone());
+    assert!(l.store.unlock("123456", &mut st).is_err());
+    let u = l.store.unlock("654321", &mut st).unwrap();
+    assert!(u.workspaces[0].left.is_empty() && u.workspaces[0].history.is_empty() && u.extra.is_none());
+    drop(l);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn never_overwrites_a_file_it_could_not_read() {
+    let path = scratch("damaged");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"{ \"vault\": \xff abime").unwrap();
+    let first = Store::load_from(path.clone());
+    assert!(first.warning.is_some());
+    first.store.save(&first.settings, &first.workspaces, 0).unwrap();
+    let kept = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten();
+    assert!(kept.into_iter().any(|f| f.file_name().to_string_lossy().contains("illisible")));
+
+    // Une seconde fenêtre n'écrit rien tant que la première est ouverte.
+    let mut st = Settings { font_size: 20.0, ..Default::default() };
+    let second = Store::load_from(path.clone());
+    assert!(!second.store.is_writable());
+    second.store.save(&st, &second.workspaces, 0).unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("20.0"));
+    drop((first, second));
+    st = Store::load_from(path.clone()).settings;
+    assert_eq!(st.lock_after, 15);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// Un octet modifié n'importe où dans le coffre doit empêcher l'ouverture.
+#[test]
+fn tampered_vault_is_refused() {
+    use caviar::vault::Key;
+    let k = Key::new("une phrase").unwrap();
+    let (a, b) = (k.seal(b"secret").unwrap(), k.seal(b"secret").unwrap());
+    assert_ne!(a, b, "nonce différent à chaque fois");
+    assert!(k.matches("une phrase") && !k.matches("une phrasE"));
+    let mut v = serde_json::to_value(&a).unwrap();
+    let data = v["data"].as_str().unwrap().to_owned();
+    for at in [data.len() / 4, data.len() / 2, data.len() * 3 / 4] {
+        let mut d = data.clone().into_bytes();
+        d[at] = if d[at] == b'A' { b'B' } else { b'A' };
+        v["data"] = String::from_utf8(d).unwrap().into();
+        let s: caviar::vault::Sealed = serde_json::from_value(v.clone()).unwrap();
+        assert!(s.open("une phrase").is_err());
+    }
+    assert!(a.open("une phrase").is_ok_and(|(_, p)| *p == b"secret"));
 }
 
 /// `cargo test --release -- --ignored --nocapture`

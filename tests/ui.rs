@@ -7,6 +7,7 @@ struct Bench {
     ctx: egui::Context,
     app: App,
     time: f64,
+    alt: bool,
 }
 
 impl Bench {
@@ -14,14 +15,14 @@ impl Bench {
         let ctx = egui::Context::default();
         let path = std::env::temp_dir().join(format!("caviar-ui-{name}-{}", std::process::id())).join("caviar.json");
         let app = App::new(&ctx, Store::load_from(path));
-        let mut b = Self { ctx, app, time: 0.0 };
+        let mut b = Self { ctx, app, time: 0.0, alt: false };
         b.settle();
         b
     }
     fn frame(&mut self, events: Vec<Event>) {
         self.time += 0.05;
         let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1300.0, 800.0)));
-        let raw = RawInput { screen_rect, events, time: Some(self.time), focused: true, ..Default::default() };
+        let raw = RawInput { screen_rect, events, time: Some(self.time), focused: true, modifiers: self.modifiers(), ..Default::default() };
         let _ = self.ctx.run(raw, |ctx| self.app.frame(ctx));
     }
     fn settle(&mut self) {
@@ -33,8 +34,24 @@ impl Bench {
             self.frame(vec![]);
         }
     }
+    fn modifiers(&self) -> Modifiers {
+        if self.alt { Modifiers::ALT } else { Modifiers::NONE }
+    }
+    fn drag(&mut self, a: Pos2, b: Pos2) {
+        let m = self.modifiers();
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: m };
+        self.frame(vec![Event::PointerMoved(a)]);
+        self.frame(vec![button(a, true)]);
+        for k in 1..=5 {
+            self.frame(vec![Event::PointerMoved(a.lerp(b, k as f32 / 5.0))]);
+        }
+        self.frame(vec![button(b, false)]);
+        self.settle();
+    }
     fn click(&mut self, p: Pos2) {
-        let button = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        self.time += 1.0; // jamais un double-clic
+        let m = self.modifiers();
+        let button = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: m };
         self.frame(vec![Event::PointerMoved(p)]);
         self.frame(vec![button(true)]);
         self.frame(vec![button(false)]);
@@ -124,6 +141,81 @@ fn comparison_copies_a_block_with_the_gutter_arrow() {
     b.click(pos2(650.0 - 28.0 + 14.0, 40.0 + 35.0 + 8.0 + 20.0 + 10.0));
     let (texts, n) = b.app.comparison();
     assert_eq!((texts[1].as_str(), n), ("un\ndeux\ntrois\nquatre\n", 1));
+}
+
+#[test]
+fn alt_click_and_alt_drag_edit_several_lines() {
+    let mut b = Bench::new("carets");
+    b.app.set_text(Side::Left, "aaaa\nbbbb\ncccc\ndddd".into(), None);
+    b.settle();
+    // Lignes de 20 points, la première centrée vers y = 93 ; x lointain : fin de ligne.
+    let at = |line: f32, x: f32| pos2(x, 93.0 + 20.0 * line);
+    b.click(at(0.0, 400.0));
+    b.alt = true;
+    b.click(at(1.0, 400.0));
+    b.click(at(3.0, 400.0));
+    b.alt = false;
+    b.write("!");
+    assert_eq!(b.app.workspace().left, "aaaa!\nbbbb!\ncccc\ndddd!");
+    b.key(Key::Backspace, Modifiers::NONE);
+    b.key(Key::Home, Modifiers::NONE);
+    b.write("- ");
+    assert_eq!(b.app.workspace().left, "- aaaa\n- bbbb\ncccc\n- dddd");
+    // Échap : un seul curseur, et l'éditeur garde la main.
+    b.key(Key::Escape, Modifiers::NONE);
+    b.write("Z");
+    assert_eq!(b.app.workspace().left, "- aaaa\n- bbbb\ncccc\n- Zdddd");
+
+    b.app.set_text(Side::Left, "aaaa\nbbbb\ncccc".into(), None);
+    b.settle();
+    b.alt = true;
+    b.drag(at(0.0, 89.0), at(2.0, 400.0));
+    b.alt = false;
+    b.write("x");
+    assert_eq!(b.app.workspace().left, "x\nx\nx");
+    // Un clic ordinaire revient au curseur unique.
+    b.click(at(1.0, 400.0));
+    b.write("y");
+    assert_eq!(b.app.workspace().left, "x\nxy\nx");
+    b.key(Key::Z, Modifiers::COMMAND);
+    assert_ne!(b.app.workspace().left, "x\nxy\nx");
+}
+
+#[test]
+fn locks_after_inactivity_and_comes_back_with_the_pin() {
+    use std::time::Duration;
+    let mut b = Bench::new("autolock");
+    b.app.set_text(Side::Left, "user=marie".into(), None);
+    b.settle();
+    b.app.age(Duration::from_secs(16 * 60));
+    b.settle();
+    assert!(!b.app.is_locked(), "sans PIN, rien à verrouiller");
+
+    b.click(LEFT);
+    b.app.set_pin("", "123456").unwrap();
+    b.app.age(Duration::from_secs(14 * 60));
+    b.settle();
+    assert!(!b.app.is_locked());
+    b.click(LEFT); // l'activité repousse l'échéance
+    b.app.settings_mut().lock_after = 0;
+    b.app.age(Duration::from_secs(60 * 60));
+    b.settle();
+    assert!(!b.app.is_locked(), "0 : jamais");
+    b.app.settings_mut().lock_after = 15;
+    // Le réveil par la souris ne doit pas sauver une session expirée.
+    b.frame(vec![Event::PointerMoved(LEFT)]);
+    b.settle();
+    assert!(b.app.is_locked());
+    assert!(b.app.workspace().left.is_empty() && b.app.workspace().right.is_empty());
+
+    b.key(Key::Escape, Modifiers::NONE);
+    b.write("000000");
+    b.key(Key::Enter, Modifiers::NONE);
+    assert!(b.app.is_locked());
+    b.write("123456");
+    b.key(Key::Enter, Modifiers::NONE);
+    assert!(!b.app.is_locked());
+    assert_eq!(b.app.workspace().left, "user=marie");
 }
 
 /// Temps par image avec 1 Mo de texte : `cargo test --release -- --ignored --nocapture`

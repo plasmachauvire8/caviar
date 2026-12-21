@@ -4,17 +4,11 @@ use crate::engine::detectors::{self, Detector, StoredDetector};
 use crate::engine::{Keyword, Mapping, Options};
 use crate::vault::{Key, OpenError, Sealed};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::io::{ErrorKind, Write};
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use zeroize::Zeroize;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum Style {
-    #[default]
-    Ilots,
-    Plat,
-    Zen,
-}
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Tone {
@@ -27,7 +21,6 @@ pub enum Tone {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub style: Style,
     pub tone: Tone,
     pub live: bool,
     pub auto_copy: bool,
@@ -38,6 +31,8 @@ pub struct Settings {
     pub font_size: f32,
     pub clear_clipboard: bool,
     pub clear_delay: u32,
+    /// Minutes sans activité avant de fermer le coffre ; 0 : jamais.
+    pub lock_after: u32,
     pub exclusions: Vec<String>,
     pub ignore: Ignore,
 }
@@ -45,7 +40,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            style: Style::default(),
             tone: Tone::default(),
             live: true,
             auto_copy: false,
@@ -56,6 +50,7 @@ impl Default for Settings {
             font_size: 13.0,
             clear_clipboard: false,
             clear_delay: 30,
+            lock_after: 15,
             exclusions: vec!["localhost".into()],
             ignore: Ignore::default(),
         }
@@ -173,6 +168,16 @@ impl From<&Workspace> for StoredWorkspace {
 }
 
 impl StoredWorkspace {
+    /// Tout, sans tenir compte de `remember` : pour une session verrouillée, jamais pour le disque.
+    fn complete(w: &Workspace) -> Self {
+        Self {
+            keywords: w.keywords.clone(),
+            history: w.history.clone(),
+            mapping: Some(w.mapping.clone()),
+            ..w.into()
+        }
+    }
+
     fn load(self) -> Workspace {
         Workspace {
             options: self.options,
@@ -211,6 +216,22 @@ struct Workspaces {
     list: Vec<StoredWorkspace>,
     #[serde(default)]
     exclusions: Vec<String>,
+}
+
+/// Ce que le verrouillage garde en mémoire, chiffré : rien de la session n'est perdu.
+#[derive(Serialize, Deserialize)]
+struct Session {
+    active: usize,
+    list: Vec<(StoredWorkspace, String, String, bool)>,
+    exclusions: Vec<String>,
+    extra: Vec<String>,
+}
+
+pub struct Unlocked {
+    pub workspaces: Vec<Workspace>,
+    pub active: usize,
+    /// Textes confiés à `lock` ; absents si le coffre vient du disque.
+    pub extra: Option<Vec<String>>,
 }
 
 /// Essais de PIN ratés, écrits aussitôt pour survivre à un redémarrage.
@@ -260,7 +281,12 @@ pub struct Store {
     key: Option<Key>,
     /// Coffre du disque tant qu'il n'est pas ouvert.
     locked: Option<Sealed>,
-    pub guard: Guard,
+    session: Option<Sealed>,
+    guard: Guard,
+    /// Tenu ouvert tant que l'application tourne : une seule instance écrit le fichier.
+    _instance: Option<std::fs::File>,
+    /// Faux : ne rien écrire, le fichier appartient à une autre instance ou n'a pu être lu.
+    writable: bool,
 }
 
 pub struct Loaded {
@@ -294,19 +320,37 @@ impl Store {
 
     pub fn load_from(path: PathBuf) -> Loaded {
         let mut warning = None;
-        let file = match std::fs::read_to_string(&path) {
-            Ok(s) => serde_json::from_str::<File>(&s).unwrap_or_else(|e| {
-                // Ne jamais écraser un fichier illisible : il est mis de côté.
+        let instance = hold(&path);
+        let mut writable = instance.is_some();
+        if !writable {
+            warning = Some("Caviar est déjà ouvert : rien ne sera enregistré depuis cette fenêtre".into());
+        }
+        // Un fichier présent mais illisible ne doit jamais être écrasé : il contient peut-être un coffre.
+        let file = match std::fs::read(&path) {
+            Ok(b) => serde_json::from_slice::<File>(&b).unwrap_or_else(|e| {
                 let aside = path.with_extension(format!("illisible-{}.json", now()));
-                let _ = std::fs::rename(&path, &aside);
-                warning = Some(format!("Réglages illisibles ({e}). Fichier conservé : {}", aside.display()));
+                if writable && std::fs::rename(&path, &aside).is_ok() {
+                    warning = Some(format!("Réglages illisibles ({e}). Fichier conservé : {}", aside.display()));
+                } else {
+                    writable = false;
+                    warning = Some(format!("Réglages illisibles ({e}). Rien ne sera enregistré."));
+                }
                 File::default()
             }),
-            Err(_) => File::default(),
+            Err(e) if e.kind() == ErrorKind::NotFound => File::default(),
+            Err(e) => {
+                writable = false;
+                warning = Some(format!("Réglages inaccessibles ({e}). Rien ne sera enregistré."));
+                File::default()
+            }
         };
         let workspaces = vec![file.plain.map_or_else(|| Workspace::new(DEFAULT_NAME), StoredWorkspace::load)];
-        let store = Store { path, key: None, locked: file.vault, guard: file.guard };
+        let store = Store { path, key: None, locked: file.vault, session: None, guard: file.guard, _instance: instance, writable };
         Loaded { store, settings: file.settings, workspaces, warning }
+    }
+
+    pub fn is_writable(&self) -> bool {
+        self.writable
     }
 
     pub fn is_locked(&self) -> bool {
@@ -330,11 +374,7 @@ impl Store {
         if let Some(sealed) = &self.locked {
             file.vault = Some(sealed.clone());
         } else if let Some(key) = &self.key {
-            let all = Workspaces { active, list: ws.iter().map(Into::into).collect(), exclusions: settings.exclusions.clone() };
-            let mut json = serde_json::to_vec(&all).map_err(|e| e.to_string())?;
-            let sealed = key.seal(&json);
-            json.zeroize();
-            file.vault = Some(sealed?);
+            file.vault = Some(seal_workspaces(key, settings, ws, active)?);
         } else {
             file.plain = Some(StoredWorkspace::from(&ws[active]).harmless());
         }
@@ -342,6 +382,9 @@ impl Store {
     }
 
     fn write(&self, file: &mut File) -> Result<(), String> {
+        if !self.writable {
+            return Ok(()); // signalé à l'ouverture
+        }
         // Une exclusion est une valeur réelle : en clair, seulement celle d'origine.
         file.settings.exclusions.retain(|e| e == "localhost");
         let text = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
@@ -350,49 +393,126 @@ impl Store {
         }
         // Écriture puis renommage : une coupure ne laisse jamais un coffre tronqué.
         let tmp = self.path.with_extension("tmp");
-        std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &self.path)).map_err(|e| e.to_string())
+        let write = || {
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+            drop(f);
+            std::fs::rename(&tmp, &self.path)
+        };
+        write().map_err(|e: std::io::Error| e.to_string())
     }
 
-    pub fn set_pin(&mut self, pin: &str) -> Result<(), String> {
+    /// Premier PIN, ou nouveau PIN après contrôle de l'actuel.
+    pub fn set_pin(&mut self, current: &str, pin: &str) -> Result<(), String> {
+        if self.locked.is_some() {
+            return Err("Ouvrir d'abord le coffre.".into());
+        }
+        if self.key.is_some() {
+            self.wait()?;
+            if !self.key.as_ref().is_some_and(|k| k.matches(current)) {
+                self.guard = Guard { fails: self.guard.fails + 1, last: now() };
+                return Err("PIN actuel incorrect.".into());
+            }
+            self.guard = Guard::default();
+        }
         self.key = Some(Key::new(pin)?);
         Ok(())
     }
 
-    /// Ouvre le coffre et rend (espaces, espace actif) ; les exclusions rejoignent les réglages.
-    pub fn unlock(&mut self, pin: &str, settings: &mut Settings) -> Result<(Vec<Workspace>, usize), String> {
-        let sealed = self.locked.clone().ok_or("coffre déjà ouvert")?;
-        let wait = self.guard.wait();
-        if wait > 0 {
-            return Err(format!("Trop d'essais. Nouvel essai dans {} min {:02} s.", wait / 60, wait % 60));
+    fn wait(&self) -> Result<(), String> {
+        match self.guard.wait() {
+            0 => Ok(()),
+            w => Err(format!("Trop d'essais. Nouvel essai dans {} min {:02} s.", w / 60, w % 60)),
         }
-        match sealed.open(pin) {
-            Ok((key, mut json)) => {
-                let all: Workspaces = serde_json::from_slice(&json).map_err(|e| format!("Coffre illisible : {e}"))?;
-                json.zeroize();
-                for e in all.exclusions {
-                    if !settings.exclusions.contains(&e) {
-                        settings.exclusions.push(e);
-                    }
-                }
-                self.key = Some(key);
-                self.locked = None;
-                self.guard = Guard::default();
-                let mut list: Vec<_> = all.list.into_iter().map(StoredWorkspace::load).collect();
-                if list.is_empty() {
-                    list.push(Workspace::new(DEFAULT_NAME));
-                }
-                let active = all.active.min(list.len() - 1);
-                Ok((list, active))
-            }
+    }
+
+    /// Enregistre, garde la session chiffrée en mémoire et oublie la clé. Sans PIN, impossible.
+    /// L'appelant efface ensuite tout ce qu'il affiche.
+    pub fn lock(&mut self, settings: &mut Settings, ws: &[Workspace], active: usize, extra: Vec<String>) -> Result<(), String> {
+        let key = self.key.as_ref().ok_or("aucun PIN défini")?;
+        let vault = seal_workspaces(key, settings, ws, active)?;
+        let one = |w: &Workspace| (StoredWorkspace::complete(w), w.left.clone(), w.right.clone(), w.from_left);
+        let s = Session { active, list: ws.iter().map(one).collect(), exclusions: settings.exclusions.clone(), extra };
+        let session = key.seal(&to_json(&s)?)?;
+        let saved = self.save(settings, ws, active);
+        // La clé est effacée même si le disque a refusé : le coffre à jour reste en mémoire.
+        (self.locked, self.session, self.key) = (Some(vault), Some(session), None);
+        settings.exclusions.retain(|e| e == "localhost");
+        saved
+    }
+
+    /// Ouvre le coffre ; les exclusions rejoignent les réglages.
+    pub fn unlock(&mut self, pin: &str, settings: &mut Settings) -> Result<Unlocked, String> {
+        let sealed = self.locked.clone().ok_or("coffre déjà ouvert")?;
+        self.wait()?;
+        let (key, json) = match sealed.open(pin) {
+            Ok(x) => x,
             Err(OpenError::WrongPin) => {
                 self.guard = Guard { fails: self.guard.fails + 1, last: now() };
                 self.write(&mut File { settings: settings.clone(), guard: self.guard, vault: Some(sealed), plain: None })?;
-                Err(match FREE_TRIES.saturating_sub(self.guard.fails) {
+                return Err(match FREE_TRIES.saturating_sub(self.guard.fails) {
                     0 => "PIN incorrect.".into(),
                     n => format!("PIN incorrect. Essais avant temporisation : {n}."),
-                })
+                });
             }
-            Err(OpenError::Unreadable(e)) => Err(format!("Coffre illisible : {e}.")),
+            Err(OpenError::Unreadable(e)) => return Err(format!("Coffre illisible : {e}.")),
+        };
+        let bad = |e: serde_json::Error| format!("Coffre illisible : {e}");
+        // La session gardée au verrouillage est plus complète que le coffre du disque.
+        let session = self.session.as_ref().and_then(|s| key.open(s).ok());
+        let (mut workspaces, active, exclusions, extra) = match session {
+            Some(json) => {
+                let s: Session = serde_json::from_slice(&json).map_err(bad)?;
+                let one = |(w, left, right, from_left): (StoredWorkspace, _, _, _)| Workspace { left, right, from_left, ..w.load() };
+                (s.list.into_iter().map(one).collect::<Vec<_>>(), s.active, s.exclusions, Some(s.extra))
+            }
+            None => {
+                let all: Workspaces = serde_json::from_slice(&json).map_err(bad)?;
+                (all.list.into_iter().map(StoredWorkspace::load).collect(), all.active, all.exclusions, None)
+            }
+        };
+        for e in exclusions {
+            if !settings.exclusions.contains(&e) {
+                settings.exclusions.push(e);
+            }
+        }
+        (self.key, self.locked, self.session, self.guard) = (Some(key), None, None, Guard::default());
+        if workspaces.is_empty() {
+            workspaces.push(Workspace::new(DEFAULT_NAME));
+        }
+        let active = active.min(workspaces.len() - 1);
+        Ok(Unlocked { workspaces, active, extra })
+    }
+}
+
+fn to_json(v: &impl Serialize) -> Result<Zeroizing<Vec<u8>>, String> {
+    serde_json::to_vec(v).map(Zeroizing::new).map_err(|e| e.to_string())
+}
+
+fn seal_workspaces(key: &Key, settings: &Settings, ws: &[Workspace], active: usize) -> Result<Sealed, String> {
+    let all = Workspaces { active, list: ws.iter().map(Into::into).collect(), exclusions: settings.exclusions.clone() };
+    key.seal(&to_json(&all)?)
+}
+
+/// Ouvre un témoin sans partage, supprimé par Windows à la fermeture, même brutale.
+fn hold(path: &Path) -> Option<std::fs::File> {
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+    let _ = std::fs::create_dir_all(path.parent()?);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true).share_mode(0).custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+    o.open(path.with_extension("lock")).ok()
+}
+
+impl Workspace {
+    /// Efface de la mémoire textes et mots-clés, au mieux : les copies déjà libérées échappent.
+    pub fn wipe(&mut self) {
+        self.left.zeroize();
+        self.right.zeroize();
+        self.history.iter_mut().for_each(|h| h.text.zeroize());
+        for k in &mut self.keywords {
+            k.find.zeroize();
+            k.replace.zeroize();
         }
     }
 }

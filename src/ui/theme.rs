@@ -1,5 +1,5 @@
-//! Couleurs, formes et polices des styles Îlots, Plat et Zen.
-use crate::model::{Settings, Style, Tone};
+//! Couleurs, formes et polices, en clair et en sombre : zones en cartes sur fond contrasté.
+use crate::model::{Settings, Tone};
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke};
 use std::sync::Arc;
 
@@ -25,15 +25,17 @@ pub struct Theme {
     pub changed: (Color32, Color32),
     pub removed: (Color32, Color32),
     pub warn: Color32,
-    pub gap: f32,
-    pub radius: u8,
-    pub line_height: f32,
-    pub style: Style,
 }
 
 const fn c(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
+
+/// Espace entre les cartes et arrondi de leurs coins.
+pub const GAP: f32 = 6.0;
+pub const RADIUS: u8 = 10;
+/// Interligne du texte, en multiple de la taille de police.
+pub const LINE_HEIGHT: f32 = 1.55;
 
 impl Theme {
     pub fn new(s: &Settings, system_dark: bool) -> Self {
@@ -42,7 +44,7 @@ impl Theme {
             Tone::Clair => false,
             Tone::Sombre => true,
         };
-        let mut t = if dark {
+        if dark {
             Self {
                 dark,
                 back: c(0x131416),
@@ -62,10 +64,6 @@ impl Theme {
                 changed: (c(0x23344d), c(0x365880)),
                 removed: (c(0x36383c), c(0x50535a)),
                 warn: c(0xec9560),
-                gap: 0.0,
-                radius: 0,
-                line_height: 1.55,
-                style: s.style,
             }
         } else {
             Self {
@@ -87,18 +85,8 @@ impl Theme {
                 changed: (c(0xdce8fb), c(0xb3cef7)),
                 removed: (c(0xe4e5e8), c(0xc9cbd1)),
                 warn: c(0xb5480f),
-                gap: 0.0,
-                radius: 0,
-                line_height: 1.55,
-                style: s.style,
             }
-        };
-        match s.style {
-            Style::Ilots => (t.gap, t.radius) = (6.0, 10),
-            Style::Plat => (t.back, t.line_height) = (t.panel, 1.35),
-            Style::Zen => (t.back, t.line_height) = (t.edit, 1.75),
         }
-        t
     }
 
     pub fn apply(&self, ctx: &egui::Context) {
@@ -163,8 +151,8 @@ pub fn icons() -> FontFamily {
 
 /// Polices déjà présentes dans Windows ; celles d'egui servent de repli.
 /// egui place les glyphes en haut d'une ligne plus haute que la police : la famille « code »
-/// les redescend pour les centrer, selon l'interligne du style.
-pub fn install_fonts(ctx: &egui::Context, line_height: f32) {
+/// les redescend pour les centrer.
+pub fn install_fonts(ctx: &egui::Context) {
     let mut f = FontDefinitions::default();
     let windows = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
     let user = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Microsoft/Windows/Fonts");
@@ -186,7 +174,7 @@ pub fn install_fonts(ctx: &egui::Context, line_height: f32) {
     f.families.insert(icons(), with(icon, "icon"));
     let centered = mono_list.iter().map(|name| {
         let mut d = (*f.font_data[name]).clone();
-        d.tweak.y_offset_factor += ((line_height - 1.17) / 2.0).max(0.0);
+        d.tweak.y_offset_factor += ((LINE_HEIGHT - 1.17) / 2.0).max(0.0);
         (format!("{name}-code"), Arc::new(d))
     });
     let centered: Vec<_> = centered.collect();

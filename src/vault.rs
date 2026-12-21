@@ -9,7 +9,7 @@ use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 pub struct Key {
     bytes: [u8; 32],
@@ -44,6 +44,24 @@ impl Key {
         Ok(Self { bytes, salt })
     }
 
+    /// Le PIN est-il celui de cette clé ? Comparaison en temps constant.
+    pub fn matches(&self, pin: &str) -> bool {
+        Self::derive(pin, self.salt).is_ok_and(|k| k.bytes.iter().zip(&self.bytes).fold(0, |d, (a, b)| d | (a ^ b)) == 0)
+    }
+
+    pub fn open(&self, sealed: &Sealed) -> Result<Zeroizing<Vec<u8>>, OpenError> {
+        let bad = |e: &str| OpenError::Unreadable(e.to_owned());
+        let raw = B64.decode(&sealed.data).map_err(|_| bad("données invalides"))?;
+        let raw = dpapi(&raw, false).map_err(|_| bad("lié à un autre compte Windows, ou abîmé"))?;
+        if raw.len() < 24 {
+            return Err(bad("données tronquées"));
+        }
+        XChaCha20Poly1305::new((&self.bytes).into())
+            .decrypt(XNonce::from_slice(&raw[..24]), &raw[24..])
+            .map(Zeroizing::new)
+            .map_err(|_| OpenError::WrongPin)
+    }
+
     pub fn seal(&self, plain: &[u8]) -> Result<Sealed, String> {
         let mut nonce = [0u8; 24];
         getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
@@ -61,18 +79,11 @@ pub enum OpenError {
 }
 
 impl Sealed {
-    pub fn open(&self, pin: &str) -> Result<(Key, Vec<u8>), OpenError> {
-        let bad = |e: &str| OpenError::Unreadable(e.to_owned());
-        let salt = B64.decode(&self.salt).ok().and_then(|s| s.try_into().ok()).ok_or_else(|| bad("sel invalide"))?;
-        let raw = B64.decode(&self.data).map_err(|_| bad("données invalides"))?;
-        let raw = dpapi(&raw, false).map_err(|_| bad("lié à un autre compte Windows, ou abîmé"))?;
-        if raw.len() < 24 {
-            return Err(bad("données tronquées"));
-        }
+    pub fn open(&self, pin: &str) -> Result<(Key, Zeroizing<Vec<u8>>), OpenError> {
+        let salt = B64.decode(&self.salt).ok().and_then(|s| s.try_into().ok());
+        let salt = salt.ok_or_else(|| OpenError::Unreadable("sel invalide".into()))?;
         let key = Key::derive(pin, salt).map_err(OpenError::Unreadable)?;
-        let plain = XChaCha20Poly1305::new((&key.bytes).into())
-            .decrypt(XNonce::from_slice(&raw[..24]), &raw[24..])
-            .map_err(|_| OpenError::WrongPin)?;
+        let plain = key.open(self)?;
         Ok((key, plain))
     }
 }

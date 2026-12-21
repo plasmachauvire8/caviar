@@ -1,4 +1,5 @@
 //! Interface : état de l'application, disposition générale et mode Anonymisation.
+mod carets;
 mod compare;
 mod editor;
 mod modals;
@@ -9,7 +10,7 @@ mod widgets;
 use crate::clipboard;
 use crate::diff::Diff;
 use crate::engine::{self, suspects::Suspect, Keyword, Kind, Mapping, Output, Request, Row};
-use crate::model::{Loaded, Protection, Settings, Store, Style, Workspace};
+use crate::model::{Loaded, Protection, Settings, Store, Workspace};
 use compare::Compare;
 use editor::{Editor, EditorOut, Look, Mark, MenuAction, Paint};
 use eframe::egui::{self, vec2, Context, CornerRadius, Frame, Id, Key, Margin, Modifiers, Rect, RichText, Stroke, Ui, UiBuilder, Vec2};
@@ -119,12 +120,13 @@ pub struct App {
     unsaved: Option<Instant>,
     history_due: Option<Instant>,
     panels: panels::State,
-    theme_key: Option<(Style, bool)>,
+    theme_key: Option<bool>,
+    last_activity: Instant,
 }
 
 impl App {
     pub fn new(ctx: &Context, loaded: Loaded) -> Self {
-        theme::install_fonts(ctx, 1.55);
+        theme::install_fonts(ctx);
         let (tx, rx) = channel();
         let locked = loaded.store.is_locked();
         let mut app = Self {
@@ -156,6 +158,7 @@ impl App {
             history_due: None,
             panels: Default::default(),
             theme_key: None,
+            last_activity: Instant::now(),
         };
         if let Some(w) = loaded.warning {
             app.notify(w, true);
@@ -219,14 +222,16 @@ impl App {
     pub fn frame(&mut self, ctx: &Context) {
         let system_dark = ctx.input(|i| i.raw.system_theme) != Some(egui::Theme::Light);
         let theme = Theme::new(&self.settings, system_dark);
-        if self.theme_key != Some((theme.style, theme.dark)) {
-            self.theme_key = Some((theme.style, theme.dark));
+        if self.theme_key != Some(theme.dark) {
+            self.theme_key = Some(theme.dark);
             // Même préférence dans les deux thèmes d'egui : le nôtre décide.
             ctx.set_theme(if theme.dark { egui::Theme::Dark } else { egui::Theme::Light });
-            theme::install_fonts(ctx, theme.line_height);
             theme.apply(ctx);
             let title = if theme.dark { egui::SystemTheme::Dark } else { egui::SystemTheme::Light };
             ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(title));
+        }
+        if ctx.input(|i| !i.raw.events.is_empty()) && !self.idle_too_long() {
+            self.last_activity = Instant::now();
         }
         self.receive();
         self.shortcuts(ctx);
@@ -239,7 +244,7 @@ impl App {
             self.side_panel(ctx, &theme);
             self.tool_window(ctx, &theme);
         }
-        let central = Frame::new().fill(theme.back).inner_margin(self.center_margin(&theme));
+        let central = Frame::new().fill(theme.back).inner_margin(self.center_margin());
         egui::CentralPanel::default().frame(central).show(ctx, |ui| match self.mode {
             Mode::Anonymize => self.anonymize_view(ui, &theme),
             Mode::Compare => self.compare_view(ui, &theme),
@@ -254,9 +259,9 @@ impl App {
         self.protect_copies(ctx);
     }
 
-    fn center_margin(&self, t: &Theme) -> Margin {
-        let g = t.gap as i8;
-        let rail = self.mode == Mode::Anonymize && t.style != Style::Zen;
+    fn center_margin(&self) -> Margin {
+        let g = theme::GAP as i8;
+        let rail = self.mode == Mode::Anonymize;
         Margin { left: if rail { 0 } else { g }, right: g, top: 0, bottom: 0 }
     }
 
@@ -292,6 +297,9 @@ impl App {
 
     fn timers(&mut self, ctx: &Context) {
         let now = Instant::now();
+        if self.idle_too_long() {
+            self.lock(ctx);
+        }
         if self.unsaved.is_some_and(|t| t <= now) {
             self.save();
         }
@@ -310,9 +318,73 @@ impl App {
             }
         }
         let clip = self.clip.filter(|_| self.settings.clear_clipboard).map(|c| c.1);
-        let next = [self.unsaved, self.history_due, self.toast.as_ref().map(|t| t.until), clip];
+        let lock = self.lock_at();
+        let next = [lock, self.unsaved, self.history_due, self.toast.as_ref().map(|t| t.until), clip];
         if let Some(t) = next.into_iter().flatten().min() {
             ctx.request_repaint_after(t.saturating_duration_since(now) + Duration::from_millis(5));
+        }
+    }
+
+    fn protection(&self) -> Protection {
+        self.store.protection(&self.settings, &self.workspaces)
+    }
+
+    fn lock_at(&self) -> Option<Instant> {
+        let minutes = u64::from(self.settings.lock_after);
+        (minutes > 0 && self.protection() == Protection::Sealed).then(|| self.last_activity + Duration::from_secs(minutes * 60))
+    }
+
+    fn idle_too_long(&self) -> bool {
+        self.lock_at().is_some_and(|t| t <= Instant::now())
+    }
+
+    /// Fait comme si la dernière action datait d'autant (tests).
+    pub fn age(&mut self, by: Duration) {
+        self.last_activity = self.last_activity.checked_sub(by).expect("machine démarrée depuis assez longtemps");
+    }
+
+    pub fn set_pin(&mut self, current: &str, pin: &str) -> Result<(), String> {
+        self.store.set_pin(current, pin)
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.store.is_locked()
+    }
+
+    /// Ferme le coffre : la session reste en mémoire, chiffrée, et revient avec le PIN.
+    pub fn lock(&mut self, ctx: &Context) {
+        if self.protection() != Protection::Sealed {
+            return;
+        }
+        self.record_history();
+        let c = &self.compare;
+        let extra = c.texts.iter().chain(&c.names).cloned().collect();
+        let saved = self.store.lock(&mut self.settings, &self.workspaces, self.active, extra);
+        self.toast = None;
+        if let Err(e) = saved {
+            self.notify(format!("Enregistrement impossible : {e}"), true);
+        }
+        if !self.store.is_locked() {
+            return; // chiffrement refusé par Windows : mieux vaut garder la session que la perdre
+        }
+        self.workspaces.iter_mut().for_each(Workspace::wipe);
+        self.workspaces = vec![Workspace::new(crate::model::DEFAULT_NAME)];
+        self.compare.wipe();
+        self.activate(0);
+        self.compare.job.generation += 1;
+        (self.unsaved, self.history_due, self.saved_settings) = (None, None, self.settings.clone());
+        // Copies d'egui pour « Annuler ».
+        ctx.data_mut(|d| d.remove_by_type::<egui::text_edit::TextEditState>());
+        self.modal = Some(Modal::unlock());
+    }
+
+    fn restore_comparison(&mut self, extra: Vec<String>) {
+        if self.compare.texts.iter().any(|t| !t.is_empty()) {
+            return;
+        }
+        if let Ok([a, b, c, d]) = <[String; 4]>::try_from(extra) {
+            (self.compare.texts, self.compare.names) = ([a, b], [c, d]);
+            self.compare.job.touch();
         }
     }
 
@@ -340,7 +412,7 @@ impl App {
 
     pub fn is_idle(&self) -> bool {
         let quiet = |j: &Job| !j.stale && !j.running;
-        quiet(&self.job) && quiet(&self.compare.job)
+        quiet(&self.job) && (self.mode != Mode::Compare || quiet(&self.compare.job))
     }
 
     fn start_jobs(&mut self, ctx: &Context) {
@@ -495,6 +567,9 @@ impl App {
         if hit(ctrl, Key::Num2) {
             self.mode = Mode::Compare;
         }
+        if hit(ctrl, Key::L) {
+            self.lock(ctx);
+        }
         if hit(ctrl, Key::Comma) {
             self.open_settings();
         }
@@ -566,7 +641,7 @@ impl App {
 
     fn top_bar(&mut self, ctx: &Context, t: &Theme) {
         let frame = Frame::new().fill(t.back).inner_margin(Margin::symmetric(8, 6));
-        let r = egui::TopBottomPanel::top("top").frame(frame).show_separator_line(false).exact_height(40.0).show(ctx, |ui| {
+        egui::TopBottomPanel::top("top").frame(frame).show_separator_line(false).exact_height(40.0).show(ctx, |ui| {
             let full = ui.max_rect();
             ui.horizontal_centered(|ui| {
                 if self.mode == Mode::Anonymize {
@@ -586,10 +661,6 @@ impl App {
                 }
             });
         });
-        if t.style == Style::Plat {
-            let r = r.response.rect;
-            ctx.layer_painter(egui::LayerId::background()).hline(r.x_range(), r.bottom(), Stroke::new(1.0_f32, t.line));
-        }
     }
 
     fn workspace_menu(&mut self, ui: &mut Ui, t: &Theme) {
@@ -627,23 +698,25 @@ impl App {
 
     fn status_bar(&mut self, ctx: &Context, t: &Theme) {
         let frame = Frame::new().fill(t.back).inner_margin(Margin::symmetric(10, 3));
-        let r = egui::TopBottomPanel::bottom("status").frame(frame).show_separator_line(false).exact_height(28.0).show(ctx, |ui| {
+        egui::TopBottomPanel::bottom("status").frame(frame).show_separator_line(false).exact_height(28.0).show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 match self.mode {
                     Mode::Anonymize => self.anonymize_status(ui, t),
                     Mode::Compare => self.compare_status(ui, t),
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (text, color, tip) = match self.store.protection(&self.settings, &self.workspaces) {
+                    let (text, color, tip) = match self.protection() {
+                        _ if !self.store.is_writable() => ("Rien n'est enregistré", t.warn, "Caviar est déjà ouvert ailleurs, ou son fichier est inaccessible"),
                         Protection::NotNeeded => ("", t.muted, ""),
                         Protection::NeedsPin => ("Listes non enregistrées · définir un PIN", t.warn, "Sans PIN, mots-clés, espaces et exclusions sont perdus à la fermeture"),
-                        Protection::Sealed => ("Coffre ouvert", t.muted, "Données chiffrées par le PIN et le compte Windows"),
+                        Protection::Sealed => ("Coffre ouvert · verrouiller", t.muted, "Données chiffrées par le PIN et le compte Windows (Ctrl+L)"),
                         Protection::Locked => ("Coffre fermé · ouvrir", t.warn, "Cette session n'est pas enregistrée"),
                     };
                     if !text.is_empty() && link(ui, t, text, color).on_hover_text(tip).clicked() {
-                        match self.store.protection(&self.settings, &self.workspaces) {
+                        match self.protection() {
                             Protection::Locked => self.modal = Some(Modal::unlock()),
-                            Protection::NeedsPin => self.modal = Some(Modal::new_pin()),
+                            Protection::NeedsPin => self.modal = Some(Modal::new_pin(false)),
+                            Protection::Sealed => self.lock(ctx),
                             _ => self.open_settings(),
                         }
                     }
@@ -657,10 +730,6 @@ impl App {
                 });
             });
         });
-        if t.style == Style::Plat {
-            let r = r.response.rect;
-            ctx.layer_painter(egui::LayerId::background()).hline(r.x_range(), r.top(), Stroke::new(1.0_f32, t.line));
-        }
     }
 
     fn anonymize_status(&mut self, ui: &mut Ui, t: &Theme) {
@@ -694,11 +763,7 @@ impl App {
     // ------------------------------------------------------------------ mode Anonymisation
 
     fn anonymize_view(&mut self, ui: &mut Ui, t: &Theme) {
-        let [left, mid, right] = split(ui.available_rect_before_wrap(), if t.style == Style::Plat { 40.0 } else { 46.0 });
-        if t.style == Style::Plat {
-            ui.painter().vline(mid.left(), mid.y_range(), Stroke::new(1.0_f32, t.line));
-            ui.painter().vline(mid.right(), mid.y_range(), Stroke::new(1.0_f32, t.line));
-        }
+        let [left, mid, right] = split(ui.available_rect_before_wrap(), 46.0);
         let mut hovered = None;
         for (side, rect) in [(Side::Left, left), (Side::Right, right)] {
             let i = side.i();
@@ -801,11 +866,9 @@ impl App {
 
     /// Cadre et en-tête d'un volet ; rend la zone de l'éditeur.
     fn pane(&mut self, ui: &mut Ui, t: &Theme, rect: Rect, side: Side, title: &str, detail: &str) -> Rect {
-        ui.painter().rect_filled(rect, CornerRadius::same(t.radius), t.edit);
+        ui.painter().rect_filled(rect, CornerRadius::same(theme::RADIUS), t.edit);
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
-        if t.style != Style::Zen {
-            ui.painter().hline(rect.x_range(), head.bottom(), Stroke::new(1.0_f32, t.line));
-        }
+        ui.painter().hline(rect.x_range(), head.bottom(), Stroke::new(1.0_f32, t.line));
         let mut h = ui.new_child(UiBuilder::new().max_rect(head.shrink2(vec2(10.0, 3.0))).id_salt(("head", side.i())));
         h.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -835,7 +898,7 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(detail).color(t.muted).size(12.0)).truncate());
             });
         });
-        Rect::from_min_max(egui::pos2(rect.left(), head.bottom() + 1.0), rect.max - Vec2::splat(t.radius as f32 / 3.0))
+        Rect::from_min_max(egui::pos2(rect.left(), head.bottom() + 1.0), rect.max - Vec2::splat(theme::RADIUS as f32 / 3.0))
     }
 
     fn export(&mut self, side: Side) {
@@ -878,7 +941,7 @@ fn plural_as(n: usize, one: &str, many: &str) -> String {
 /// UTF-8, UTF-16 avec BOM, sinon Windows-1252 ; fins de ligne ramenées à « \n ».
 pub fn decode(b: &[u8]) -> String {
     let utf16 = |b: &[u8], f: fn([u8; 2]) -> u16| {
-        String::from_utf16_lossy(&b.chunks_exact(2).map(|p| f([p[0], p[1]])).collect::<Vec<_>>())
+        String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|p| f(*p)).collect::<Vec<_>>())
     };
     const HIGH: &str = "€\u{81}‚ƒ„…†‡ˆ‰Š‹Œ\u{8d}Ž\u{8f}\u{90}‘’“”•–—˜™š›œ\u{9d}žŸ";
     let s = match b {

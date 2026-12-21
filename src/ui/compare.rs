@@ -6,6 +6,7 @@ use super::{plural_as, split, App, Job, MenuAction, Side};
 use crate::diff::{Change, Diff};
 use eframe::egui::{self, pos2, vec2, Color32, Id, Mesh, Rect, Shape, Ui, UiBuilder};
 use std::ops::Range;
+use zeroize::Zeroize;
 
 #[derive(Default)]
 pub struct Compare {
@@ -26,6 +27,12 @@ fn color(t: &Theme, c: Change) -> Color32 {
 }
 
 impl Compare {
+    /// Efface textes et résultats, sans perdre le fil d'un calcul en cours.
+    pub fn wipe(&mut self) {
+        self.texts.iter_mut().chain(&mut self.names).for_each(Zeroize::zeroize);
+        *self = Self { job: std::mem::take(&mut self.job), ..Default::default() };
+    }
+
     pub fn set(&mut self, diff: Diff) {
         let marks = |words: &dyn Fn(usize) -> Vec<Range<usize>>| {
             let all = (0..diff.blocks.len()).flat_map(words);
