@@ -89,14 +89,19 @@ $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 
 ## Local AI analysis (preview)
 
-`caviar-ia` asks a local model, served by [Ollama](https://ollama.com), for the names no pattern describes: people, organizations, places, projects, machines, accounts. The model rewrites nothing: what it finds becomes keywords, in a file to review and then import. It is also a separate program: `cargo build --release -p caviar-ia`.
+`caviar-ia` looks for the names no pattern describes: people, organizations, places, projects, machines, accounts. The model rewrites nothing: what it finds becomes keywords, in a file to review and then import. It is also a separate program: `cargo build --release -p caviar-ia`.
 
 ```powershell
-caviar-ia report.txt
+caviar-ia report.txt > lists.json
 ```
 
-- Default model: `qwen2.5:7b-instruct`; use `--model <name>` for another.
-- The text goes to the model in clear: only a `127.0.0.1` address is accepted, and Ollama's remote models are refused.
+By default it uses [GLiNER](https://huggingface.co/urchade/gliner_multi-v2.1) (multilingual, Apache 2.0 license), an entity recognition model that runs on the processor: no graphics card, no server, no network. Its folder (`model.onnx`, `tokenizer.json`, `onnxruntime.dll`, about 600 MB) goes next to the program under the name `gliner`, or in `%LOCALAPPDATA%\Caviar\gliner`. The script [`ia/modele/preparer.py`](ia/modele/preparer.py) builds it from Hugging Face. `onnxruntime.dll` needs the Visual C++ redistributable, often already installed.
+
+On a 4-core processor: about 2 s for a short text, loading included, and 20 s for a 100 KB log. A line that differs from another only by numbers (time, PID, port, IP address) is read once.
+
+- `--threads <n>` limits the cores used; `--threshold <n>` sets the minimum confidence (0.4); `-v` shows each value and its confidence.
+- `--ollama [model]` goes through a chat model served by [Ollama](https://ollama.com) instead: slower, useful with a graphics card. Only a `127.0.0.1` address is accepted, and Ollama's remote models are refused.
+- System accounts (`root`…) are left out.
 - The lists file contains the values in clear: delete it after use.
 - A model can miss a name or report one too many: reviewing is still needed.
 

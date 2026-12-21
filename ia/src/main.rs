@@ -1,9 +1,12 @@
 //! `caviar-ia` : repère les noms d'un texte avec un modèle local et rend un fichier de
-//! listes, à importer dans Caviar ou à passer à `--lists`.
+//! listes, à importer dans Caviar ou à passer à `--lists`. GLiNER par défaut, sur le
+//! processeur ; Ollama sur demande.
 use caviar::lang::{self, tr};
 use caviar::model::Workspace;
 use caviar::{lists, trf};
-use caviar_ia::{add_keywords, Finder, DEFAULT_MODEL, DEFAULT_URL};
+use caviar_ia::gliner::{Gliner, DEFAULT_THRESHOLD};
+use caviar_ia::{add_keywords, Finder, DEFAULT_OLLAMA_MODEL, DEFAULT_URL};
+use std::path::PathBuf;
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
 
@@ -11,14 +14,22 @@ fn help() -> &'static str {
     tr(r"Utilisation : caviar-ia [options] [fichier]
 
 Repère les noms d'un texte (personnes, organisations, lieux, projets, machines, comptes)
-avec un modèle local servi par Ollama, et écrit sur la sortie standard un fichier de
-listes pour Caviar. Ce fichier contient les valeurs en clair. Sans fichier, lit
-l'entrée standard.
+avec un modèle local, et écrit sur la sortie standard un fichier de listes pour Caviar.
+Ce fichier contient les valeurs en clair. Sans fichier, lit l'entrée standard.
 
-      --model <nom>       modèle Ollama (qwen2.5:7b-instruct par défaut)
+Par défaut, le modèle GLiNER tourne sur le processeur, sans carte graphique ni serveur.
+
+      --gliner <dossier>  dossier du modèle GLiNER (model.onnx, tokenizer.json,
+                          onnxruntime.dll) ; par défaut « gliner » à côté du programme, sinon
+                          %LOCALAPPDATA%\Caviar\gliner
+      --threshold <n>     confiance minimale, de 0 à 1 (0.4 par défaut)
+      --threads <n>       cœurs du processeur utilisés (tous par défaut)
+      --ollama [modèle]   passer plutôt par Ollama (qwen2.5:7b-instruct par défaut),
+                          plus lent, utile avec une carte graphique
       --url <url>         adresse d'Ollama, sur cette machine seulement
       --lists <fichier>   listes existantes à compléter
       --lang <code>       langue des messages et des remplaçants
+  -v, --verbose           afficher chaque valeur trouvée et sa confiance
   -h, --help              cette aide")
 }
 
@@ -27,18 +38,39 @@ fn read(path: &str) -> Result<String, String> {
     Ok(caviar::ui::decode(&bytes))
 }
 
+/// À côté du programme (usage portable), sinon dans le profil local.
+fn default_gliner() -> PathBuf {
+    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("gliner")));
+    match beside {
+        Some(d) if d.join("model.onnx").exists() => d,
+        _ => PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Caviar").join("gliner"),
+    }
+}
+
 fn run() -> Result<(), String> {
-    let (mut model, mut url) = (DEFAULT_MODEL.to_owned(), DEFAULT_URL.to_owned());
+    let (mut ollama, mut url) = (None::<String>, DEFAULT_URL.to_owned());
+    let (mut gliner, mut threshold, mut threads, mut verbose) = (None, DEFAULT_THRESHOLD, 0, false);
     let (mut lists_file, mut file) = (None, None);
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
     while let Some(arg) = args.next() {
+        // Le nom de modèle après --ollama est facultatif.
+        if arg == "--ollama" {
+            let name = args.next_if(|a| !a.starts_with('-') && a.contains(':'));
+            ollama = Some(name.unwrap_or_else(|| DEFAULT_OLLAMA_MODEL.into()));
+            continue;
+        }
         let mut value = || args.next().ok_or_else(|| trf!("valeur manquante après {option}", option = arg));
         match arg.as_str() {
             "-h" | "--help" => {
                 println!("{}", help());
                 return Ok(());
             }
-            "--model" => model = value()?,
+            "--gliner" => gliner = Some(PathBuf::from(value()?)),
+            "--threshold" => {
+                threshold = value()?.parse().ok().filter(|t| (0.0..=1.0).contains(t)).ok_or_else(|| tr("seuil invalide : de 0 à 1").to_owned())?
+            }
+            "--threads" => threads = value()?.parse().map_err(|_| tr("nombre de cœurs invalide").to_owned())?,
+            "-v" | "--verbose" => verbose = true,
             "--url" => url = value()?,
             "--lists" => lists_file = Some(value()?),
             "--lang" => drop(lang::set(&value()?)),
@@ -62,7 +94,15 @@ fn run() -> Result<(), String> {
             caviar::ui::decode(&bytes)
         }
     };
-    let found = Finder::new(&url, &model)?.find(&text)?;
+    let found = match ollama {
+        Some(model) => Finder::new(&url, &model)?.find(&text)?,
+        None => Gliner::new(&gliner.unwrap_or_else(default_gliner), threshold, threads)?.find(&text)?,
+    };
+    if verbose {
+        for f in &found {
+            eprintln!("{:.2}  {}", f.score, f.value);
+        }
+    }
     let n = add_keywords(&found, &text, &mut w.keywords);
     std::io::stdout().lock().write_all(lists::export(&w).as_bytes()).map_err(|e| e.to_string())?;
     eprintln!("{}", lang::count(n, "nom ajouté", "noms ajoutés"));

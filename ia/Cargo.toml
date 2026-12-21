@@ -5,12 +5,17 @@ edition = "2021"
 authors = ["Romain Chauviré"]
 license = "MIT"
 repository = "https://github.com/plasmachauvire8/caviar"
-description = "Repérage de noms par un modèle d'IA local, en complément des motifs de Caviar"
+description = "Repérage de noms par un modèle d'IA local (GLiNER, ou Ollama), en complément des motifs de Caviar"
 publish = false
 
 [dependencies]
 caviar = { path = ".." }
+# Chargé à l'exécution depuis le dossier du modèle : le programme reste lié en statique,
+# sans redistribuable Visual C++, et ne pèse rien de plus sans GLiNER.
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+regex = "1"
 serde_json = "1"
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 ureq = { version = "3", default-features = false }
 
 [dev-dependencies]
