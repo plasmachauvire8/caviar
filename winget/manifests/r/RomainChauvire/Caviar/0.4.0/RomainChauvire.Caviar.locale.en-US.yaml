@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
+PackageIdentifier: RomainChauvire.Caviar
+PackageVersion: 0.4.0
+PackageLocale: en-US
+Publisher: Romain Chauviré
+PublisherUrl: https://github.com/plasmachauvire8
+PublisherSupportUrl: https://github.com/plasmachauvire8/caviar/issues
+PackageName: Caviar
+PackageUrl: https://github.com/plasmachauvire8/caviar
+License: MIT
+LicenseUrl: https://github.com/plasmachauvire8/caviar/blob/main/LICENSE
+ShortDescription: Reversible anonymization of logs and text, and text comparison, offline.
+Description: Anonymize logs and text before sending them to an AI, a support team or a forum, then restore the reply. Everything happens on your machine, with no network access.
+Moniker: caviar
+Tags:
+- anonymization
+- diff
+- logs
+- privacy
+ReleaseNotesUrl: https://github.com/plasmachauvire8/caviar/releases/tag/v0.4.0
+ManifestType: defaultLocale
+ManifestVersion: 1.12.0

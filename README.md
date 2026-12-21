@@ -13,6 +13,9 @@ Anonymize logs and text before sending them to an AI, a support team or a forum,
 [Latest release](https://github.com/plasmachauvire8/caviar/releases/latest): a single file, `Caviar.exe`, nothing to install (Windows 10 and 11, 64-bit).
 
 The executable is not signed, so Windows SmartScreen may show a warning. Each release lists its SHA-256 hash.
+See the [Code signing policy](CODE_SIGNING.md).
+
+To uninstall, delete `Caviar.exe` and the `%APPDATA%\Caviar` folder.
 
 ## What it does
 

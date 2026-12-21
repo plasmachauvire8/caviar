@@ -13,6 +13,9 @@ Anonymise journaux et textes avant de les envoyer à une IA, un support ou un fo
 [Dernière version](https://github.com/plasmachauvire8/caviar/releases/latest) : un seul fichier, `Caviar.exe`, sans installation (Windows 10 et 11, 64 bits).
 
 L'exécutable n'est pas signé : Windows SmartScreen peut afficher un avertissement. L'empreinte SHA-256 est donnée avec chaque version.
+Voir la politique de signature : [Code signing policy](CODE_SIGNING.md).
+
+Pour désinstaller, supprimer `Caviar.exe` et le dossier `%APPDATA%\Caviar`.
 
 ## Ce qu'il fait
 

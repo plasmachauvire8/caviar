@@ -38,7 +38,7 @@ jobs:
           "$hash  Caviar.exe" | Set-Content dist\Caviar.exe.sha256 -Encoding ascii
           $cli = (Get-FileHash dist\caviar-cli.exe -Algorithm SHA256).Hash.ToLower()
           "$cli  caviar-cli.exe" | Set-Content dist\caviar-cli.exe.sha256 -Encoding ascii
-          "SHA-256 of ``Caviar.exe``:`n``$hash```n`nSHA-256 of ``caviar-cli.exe``:`n``$cli``" | Set-Content dist\notes.md -Encoding utf8
+          "SHA-256 of ``Caviar.exe``:`n``$hash```n`nSHA-256 of ``caviar-cli.exe``:`n``$cli```n`n[Code signing policy](https://github.com/$env:GITHUB_REPOSITORY/blob/main/CODE_SIGNING.md)" | Set-Content dist\notes.md -Encoding utf8
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
