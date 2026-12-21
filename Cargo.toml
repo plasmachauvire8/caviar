@@ -4,6 +4,7 @@ version = "0.4.0"
 edition = "2021"
 authors = ["Romain Chauviré"]
 license = "MIT"
+default-run = "caviar"
 repository = "https://github.com/plasmachauvire8/caviar"
 description = "Anonymisation réversible et comparaison de textes, hors ligne"
 

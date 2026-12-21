@@ -42,6 +42,22 @@ Les détections reposent sur des motifs : elles peuvent manquer une valeur. Reli
 | `F7`, `Maj+F7` | Différence suivante, précédente |
 | `Ctrl+L` | Verrouiller le coffre |
 
+## Ligne de commande
+
+`caviar-cli.exe` traite des fichiers en lot avec le même moteur. Il ne lit jamais le coffre et ne demande jamais de PIN.
+
+```powershell
+caviar-cli anonymize --lists listes.json --map session.map --output sortie app.log sshd.log
+caviar-cli restore --lists listes.json --map session.map --output retour reponse.txt
+```
+
+- `--lists` reçoit un fichier créé par « Exporter les listes… » ; sans lui, seules les détections intégrées s'appliquent.
+- `--map` garde les correspondances d'une exécution à l'autre, chiffrées pour votre compte Windows. Exigé pour restaurer.
+- Sans fichier, lecture de l'entrée standard et écriture sur la sortie standard.
+- Un fichier existant n'est remplacé qu'avec `--force`, jamais l'original. La sortie est en UTF-8.
+
+Toutes les options : `caviar-cli --help`.
+
 ## Sécurité
 
 - Les textes restent en mémoire, sauf si vous activez la conservation de l'historique.
@@ -87,7 +103,7 @@ cargo build --release
 cargo test
 ```
 
-Le résultat est `target\release\caviar.exe`.
+Les résultats sont `target\release\caviar.exe` et `target\release\caviar-cli.exe`.
 
 ## Licence
 

@@ -89,6 +89,15 @@ impl Sealed {
     }
 }
 
+/// Chiffre pour le seul compte Windows courant (sans PIN).
+pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
+    dpapi(data, true)
+}
+
+pub fn unprotect(data: &[u8]) -> Result<Vec<u8>, String> {
+    dpapi(data, false)
+}
+
 fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
     let entropy = b"caviar.vault.1";
     let blob = |d: &[u8]| CRYPT_INTEGER_BLOB { cbData: d.len() as u32, pbData: d.as_ptr().cast_mut() };

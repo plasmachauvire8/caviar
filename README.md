@@ -42,6 +42,22 @@ Detection relies on patterns and can miss a value. Review the result before shar
 | `F7`, `Shift+F7` | Next, previous difference |
 | `Ctrl+L` | Lock the vault |
 
+## Command line
+
+`caviar-cli.exe` processes files in batch with the same engine. It never reads the vault and never asks for a PIN.
+
+```powershell
+caviar-cli anonymize --lists lists.json --map session.map --output out app.log sshd.log
+caviar-cli restore --lists lists.json --map session.map --output back reply.txt
+```
+
+- `--lists` takes a file made with "Export lists…"; without it, only the built-in detections apply.
+- `--map` keeps the mappings between runs, encrypted for your Windows account. It is required to restore.
+- Without files, it reads standard input and writes to standard output.
+- Existing files are only replaced with `--force`, never the originals. Output is UTF-8.
+
+All options: `caviar-cli --help`.
+
 ## Security
 
 - Texts stay in memory, unless you choose to keep the history.
@@ -87,7 +103,7 @@ cargo build --release
 cargo test
 ```
 
-The result is `target\release\caviar.exe`.
+The results are `target\release\caviar.exe` and `target\release\caviar-cli.exe`.
 
 ## License
 
