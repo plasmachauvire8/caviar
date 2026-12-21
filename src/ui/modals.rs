@@ -1,9 +1,11 @@
 //! Fenêtres modales : coffre, réglages, espaces, motifs.
 use super::theme::{bold, Theme};
 use super::widgets::{field, icon, primary, section, segmented, small_icon, switch};
-use super::App;
+use super::{shown_name, App};
 use crate::engine::detectors::{self, Detector};
 use crate::engine::validate::Check;
+use crate::lang::{self, tr};
+use crate::trf;
 use crate::model::{now, Protection, Tone, Unlocked, Workspace};
 use eframe::egui::{self, Context, Id, Key, RichText, ScrollArea, TextEdit, Ui};
 use zeroize::Zeroize;
@@ -42,7 +44,7 @@ impl Modal {
     pub fn detector(index: Option<usize>, d: &Detector) -> Self {
         Self::Detector {
             index,
-            name: d.name.clone(),
+            name: d.label().to_owned(),
             pattern: d.pattern.clone(),
             token: d.token.clone(),
             sample: String::new(),
@@ -76,12 +78,22 @@ const PIN_CURRENT: &str = "PIN actuel";
 const PIN_NEW: &str = "Nouveau PIN ou phrase, 6 caractères au moins";
 const PIN_AGAIN: &str = "Répéter";
 
+/// Les constantes servent d'identifiants stables ; voici le texte affiché.
+fn pin_hint(key: &str) -> &str {
+    match key {
+        PIN_CURRENT => tr("PIN actuel"),
+        PIN_NEW => tr("Nouveau PIN ou phrase, 6 caractères au moins"),
+        PIN_AGAIN => tr("Répéter"),
+        other => other,
+    }
+}
+
 fn pin_id(hint: &str) -> Id {
     Id::new(("pin", hint))
 }
 
 fn secret(ui: &mut Ui, text: &mut String, hint: &str, first: bool) -> bool {
-    let r = ui.add(TextEdit::singleline(text).id(pin_id(hint)).password(true).hint_text(hint).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
+    let r = ui.add(TextEdit::singleline(text).id(pin_id(hint)).password(true).hint_text(pin_hint(hint)).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
     submitted(ui, &r, first)
 }
 
@@ -137,14 +149,14 @@ impl App {
     fn modal_body(&mut self, ui: &mut Ui, t: &Theme, modal: &mut Modal) -> Next {
         match modal {
             Modal::Unlock { pin, error } => {
-                title(ui, "Ouvrir le coffre");
+                title(ui, tr("Ouvrir le coffre"));
                 let enter = secret(ui, pin, PIN, true);
                 if !error.is_empty() {
                     ui.label(RichText::new(&*error).color(t.warn));
                 }
-                let (ok, cancel) = buttons(ui, t, "Ouvrir", !pin.is_empty(), "Continuer sans");
+                let (ok, cancel) = buttons(ui, t, tr("Ouvrir"), !pin.is_empty(), tr("Continuer sans"));
                 if cancel {
-                    self.notify("Coffre fermé : cette session ne sera pas enregistrée", false);
+                    self.notify(tr("Coffre fermé : cette session ne sera pas enregistrée"), false);
                     return Next::Close;
                 }
                 if (ok || enter) && !pin.is_empty() {
@@ -174,31 +186,31 @@ impl App {
                 }
             }
             Modal::NewPin { current, pin, again, error } => {
-                title(ui, if current.is_some() { "Changer le PIN du coffre" } else { "Définir le PIN du coffre" });
-                ui.label(RichText::new("Le PIN chiffre mots-clés, espaces et exclusions. Il n'est pas récupérable.").color(t.muted));
+                title(ui, if current.is_some() { tr("Changer le PIN du coffre") } else { tr("Définir le PIN du coffre") });
+                ui.label(RichText::new(tr("Le PIN chiffre mots-clés, espaces et exclusions. Il n'est pas récupérable.")).color(t.muted));
                 ui.add_space(4.0);
                 if let Some(c) = current {
                     secret(ui, c, PIN_CURRENT, true);
                 }
                 secret(ui, pin, PIN_NEW, current.is_none());
                 let enter = secret(ui, again, PIN_AGAIN, false);
-                ui.label(RichText::new("Une phrase de plusieurs mots résiste bien mieux que des chiffres.").color(t.muted).size(12.0));
+                ui.label(RichText::new(tr("Une phrase de plusieurs mots résiste bien mieux que des chiffres.")).color(t.muted).size(12.0));
                 if !error.is_empty() {
                     ui.label(RichText::new(&*error).color(t.warn));
                 }
-                let (ok, cancel) = buttons(ui, t, "Chiffrer et enregistrer", !pin.is_empty(), "Annuler");
+                let (ok, cancel) = buttons(ui, t, tr("Chiffrer et enregistrer"), !pin.is_empty(), tr("Annuler"));
                 if cancel {
                     return Next::Close;
                 }
                 if ok || enter {
                     if pin.chars().count() < 6 {
-                        *error = "6 caractères au moins.".into();
+                        *error = tr("6 caractères au moins.").into();
                     } else if pin != again {
-                        *error = "Les deux saisies diffèrent.".into();
+                        *error = tr("Les deux saisies diffèrent.").into();
                     } else {
                         match self.store.set_pin(current.as_deref().unwrap_or(""), pin) {
                             Ok(()) => {
-                                self.notify("Données chiffrées et enregistrées", false);
+                                self.notify(tr("Données chiffrées et enregistrées"), false);
                                 self.save();
                                 return Next::Close;
                             }
@@ -208,16 +220,18 @@ impl App {
                 }
             }
             Modal::Name { kind, text } => {
-                title(ui, ["Nouvel espace", "Dupliquer l'espace", "Renommer l'espace"][*kind as usize]);
-                let r = field(ui, text, "Nom, ex. Client A", ui.available_width() - 16.0);
+                title(ui, [tr("Nouvel espace"), tr("Dupliquer l'espace"), tr("Renommer l'espace")][*kind as usize]);
+                let r = field(ui, text, tr("Nom, ex. Client A"), ui.available_width() - 16.0);
                 let enter = submitted(ui, &r, true);
                 let ready = !text.trim().is_empty();
-                let (ok, cancel) = buttons(ui, t, "Valider", ready, "Annuler");
+                let (ok, cancel) = buttons(ui, t, tr("Valider"), ready, tr("Annuler"));
                 if ready && (ok || enter) {
                     let name = text.trim();
                     match kind {
                         Naming::Rename => {
-                            self.ws().name = name.into();
+                            if name != shown_name(self.ws()) {
+                                self.ws().name = name.into();
+                            }
                             self.touch_save();
                         }
                         Naming::New => self.workspaces.push(Workspace::new(name)),
@@ -233,10 +247,10 @@ impl App {
                 }
             }
             Modal::DeleteWorkspace => {
-                let name = self.workspaces[self.active].name.clone();
-                title(ui, &format!("Supprimer « {name} » ?"));
-                ui.label("Ses mots-clés, motifs, correspondances et son historique seront perdus.");
-                let (ok, cancel) = buttons(ui, t, "Supprimer", self.workspaces.len() > 1, "Annuler");
+                let name = shown_name(&self.workspaces[self.active]).to_owned();
+                title(ui, &trf!("Supprimer « {name} » ?", name = name));
+                ui.label(tr("Ses mots-clés, motifs, correspondances et son historique seront perdus."));
+                let (ok, cancel) = buttons(ui, t, tr("Supprimer"), self.workspaces.len() > 1, tr("Annuler"));
                 if ok {
                     self.history_due = None;
                     self.workspaces.remove(self.active);
@@ -247,9 +261,9 @@ impl App {
                 }
             }
             Modal::ForgetMapping => {
-                title(ui, "Oublier les correspondances ?");
-                ui.label("Les textes déjà anonymisés avec ces valeurs ne pourront plus être restaurés.");
-                let (ok, cancel) = buttons(ui, t, "Oublier", true, "Annuler");
+                title(ui, tr("Oublier les correspondances ?"));
+                ui.label(tr("Les textes déjà anonymisés avec ces valeurs ne pourront plus être restaurés."));
+                let (ok, cancel) = buttons(ui, t, tr("Oublier"), true, tr("Annuler"));
                 if ok {
                     let w = self.ws();
                     w.mapping.clear();
@@ -261,32 +275,32 @@ impl App {
                 }
             }
             Modal::Detector { index, name, pattern, token, sample, builtin } => {
-                title(ui, if index.is_some() { "Modifier le motif" } else { "Nouveau motif" });
+                title(ui, if index.is_some() { tr("Modifier le motif") } else { tr("Nouveau motif") });
                 let w = ui.available_width() - 16.0;
                 ui.add_enabled_ui(!*builtin, |ui| {
-                    field(ui, name, "Nom, ex. Numéro de contrat", w);
+                    field(ui, name, tr("Nom, ex. Numéro de contrat"), w);
                     ui.add(
                         TextEdit::multiline(pattern)
                             .font(egui::TextStyle::Monospace)
-                            .hint_text(r"Expression régulière, ex. CTR-(?P<v>\d+)")
+                            .hint_text(tr(r"Expression régulière, ex. CTR-(?P<v>\d+)"))
                             .desired_rows(3)
                             .desired_width(w)
                             .margin(egui::vec2(8.0, 6.0)),
                     );
                 });
-                field(ui, token, "Remplaçant, ex. CONTRAT_{n}", w);
-                let hint = "{n} est remplacé par un numéro. Le groupe (?P<v>…) limite la partie remplacée.";
+                field(ui, token, tr("Remplaçant, ex. CONTRAT_{n}"), w);
+                let hint = tr("{n} est remplacé par un numéro. Le groupe (?P<v>…) limite la partie remplacée.");
                 ui.label(RichText::new(hint).color(t.muted).size(12.0));
-                field(ui, sample, "Texte d'essai", w);
+                field(ui, sample, tr("Texte d'essai"), w);
                 let rx = if pattern.trim().is_empty() { Err(String::new()) } else { detectors::compile(pattern) };
                 match &rx {
                     Err(e) if !e.is_empty() => {
-                        ui.label(RichText::new(format!("Motif invalide : {e}")).color(t.warn));
+                        ui.label(RichText::new(trf!("Motif invalide : {e}", e = e)).color(t.warn));
                     }
                     Ok(rx) if !sample.is_empty() => {
                         let found: Vec<&str> =
                             rx.captures_iter(sample).flatten().map(|c| &sample[detectors::value_range(rx, &c)]).collect();
-                        let msg = if found.is_empty() { "Rien trouvé".into() } else { format!("Trouvé : {}", found.join(", ")) };
+                        let msg = if found.is_empty() { tr("Rien trouvé").into() } else { trf!("Trouvé : {list}", list = found.join(", ")) };
                         ui.label(RichText::new(msg).color(t.muted));
                     }
                     _ => {}
@@ -295,9 +309,9 @@ impl App {
                 let ready = rx.as_ref().is_ok_and(|r| !r.is_match("").unwrap_or(true)) && !name.trim().is_empty();
                 let mut remove = false;
                 if let (Some(_), false) = (&index, *builtin) {
-                    remove = ui.button(RichText::new("Supprimer ce motif").color(t.warn)).clicked();
+                    remove = ui.button(RichText::new(tr("Supprimer ce motif")).color(t.warn)).clicked();
                 }
-                let (ok, cancel) = buttons(ui, t, "Valider", ready, "Annuler");
+                let (ok, cancel) = buttons(ui, t, tr("Valider"), ready, tr("Annuler"));
                 if ok {
                     let d = Detector {
                         id: format!("perso-{}-{}", now(), self.workspaces[self.active].detectors.len()),
@@ -337,9 +351,9 @@ impl App {
     fn settings_modal(&mut self, ui: &mut Ui, t: &Theme) -> Next {
         let mut next = Next::Stay;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Réglages").family(bold()).size(15.0));
+            ui.label(RichText::new(tr("Réglages")).family(bold()).size(15.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if small_icon(ui, t, icon::CLOSE, "Fermer").clicked() {
+                if small_icon(ui, t, icon::CLOSE, tr("Fermer")).clicked() {
                     next = Next::Close;
                 }
             });
@@ -348,79 +362,89 @@ impl App {
         ScrollArea::vertical().max_height(height).min_scrolled_height(height).show(ui, |ui| {
             ui.set_width(ui.available_width() - 10.0);
             let s = &mut self.settings;
-            section(ui, t, "Apparence");
+            section(ui, t, tr("Apparence"));
             ui.horizontal(|ui| {
-                ui.label("Thème");
-                segmented(ui, t, &mut s.tone, &[(Tone::Systeme, "Système"), (Tone::Clair, "Clair"), (Tone::Sombre, "Sombre")]);
+                ui.label(tr("Thème"));
+                segmented(ui, t, &mut s.tone, &[(Tone::Systeme, tr("Système")), (Tone::Clair, tr("Clair")), (Tone::Sombre, tr("Sombre"))]);
             });
             ui.horizontal(|ui| {
-                ui.label("Taille du texte");
+                ui.label(tr("Langue"));
+                let shown = lang::all().iter().find(|l| l.code == s.language).map_or(tr("Système"), |l| &l.name);
+                egui::ComboBox::from_id_salt("language").selected_text(shown).width(160.0).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut s.language, String::new(), tr("Système"));
+                    for l in lang::all() {
+                        ui.selectable_value(&mut s.language, l.code.clone(), &l.name);
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.label(tr("Taille du texte"));
                 ui.add(egui::Slider::new(&mut s.font_size, 9.0..=22.0).step_by(1.0).fixed_decimals(0));
             });
-            switch(ui, t, &mut s.highlight, "Surligner les remplacements");
-            switch(ui, t, &mut s.line_numbers, "Numéros de ligne");
-            switch(ui, t, &mut s.wrap, "Retour à la ligne automatique");
+            switch(ui, t, &mut s.highlight, tr("Surligner les remplacements"));
+            switch(ui, t, &mut s.line_numbers, tr("Numéros de ligne"));
+            switch(ui, t, &mut s.wrap, tr("Retour à la ligne automatique"));
 
-            section(ui, t, "Comportement");
-            if switch(ui, t, &mut s.live, "Mise à jour pendant la saisie") {
+            section(ui, t, tr("Comportement"));
+            if switch(ui, t, &mut s.live, tr("Mise à jour pendant la saisie")) {
                 self.job.touch();
             }
-            switch(ui, t, &mut s.auto_copy, "Copier le résultat automatiquement");
-            switch(ui, t, &mut s.sync_scroll, "Défilement synchronisé");
-            switch(ui, t, &mut s.clear_clipboard, "Vider le presse-papiers après un délai");
+            switch(ui, t, &mut s.auto_copy, tr("Copier le résultat automatiquement"));
+            switch(ui, t, &mut s.sync_scroll, tr("Défilement synchronisé"));
+            switch(ui, t, &mut s.clear_clipboard, tr("Vider le presse-papiers après un délai"));
             if s.clear_clipboard {
                 ui.add(egui::Slider::new(&mut s.clear_delay, 5..=300).suffix(" s").logarithmic(true));
             }
 
-            section(ui, t, "Ne jamais remplacer");
+            section(ui, t, tr("Ne jamais remplacer"));
             let mut text = s.exclusions.join("\n");
-            let edit = TextEdit::multiline(&mut text).hint_text("Une valeur par ligne").desired_rows(3).desired_width(f32::INFINITY);
+            let edit = TextEdit::multiline(&mut text).hint_text(tr("Une valeur par ligne")).desired_rows(3).desired_width(f32::INFINITY);
             if ui.add(edit.font(egui::TextStyle::Monospace)).changed() {
                 s.exclusions = text.split('\n').map(str::to_owned).collect();
                 self.job.touch();
             }
 
-            section(ui, t, "Coffre");
-            let name = self.workspaces[self.active].name.clone();
+            section(ui, t, tr("Coffre"));
+            let name = shown_name(&self.workspaces[self.active]).to_owned();
             let mut r = self.workspaces[self.active].remember;
-            ui.label(RichText::new(format!("Conservé d'une session à l'autre, pour « {name} »")).color(t.muted).size(12.0));
-            let mut changed = switch(ui, t, &mut r.keywords, "Mots-clés");
-            changed |= switch(ui, t, &mut r.mapping, "Correspondances (restaurer plus tard)");
-            changed |= switch(ui, t, &mut r.history, "Historique (contient les textes)");
+            ui.label(RichText::new(trf!("Conservé d'une session à l'autre, pour « {name} »", name = name)).color(t.muted).size(12.0));
+            let mut changed = switch(ui, t, &mut r.keywords, tr("Mots-clés"));
+            changed |= switch(ui, t, &mut r.mapping, tr("Correspondances (restaurer plus tard)"));
+            changed |= switch(ui, t, &mut r.history, tr("Historique (contient les textes)"));
             if changed {
                 self.ws().remember = r;
                 self.touch_save();
             }
             let p = self.store.protection(&self.settings, &self.workspaces);
             let label = match p {
-                Protection::Locked => "Ouvrir le coffre…",
-                Protection::Sealed => "Changer le PIN…",
-                _ => "Définir un PIN…",
+                Protection::Locked => tr("Ouvrir le coffre…"),
+                Protection::Sealed => tr("Changer le PIN…"),
+                _ => tr("Définir un PIN…"),
             };
             ui.horizontal(|ui| {
-                ui.label("Verrouiller après inactivité (0 = jamais)");
+                ui.label(tr("Verrouiller après inactivité (0 = jamais)"));
                 ui.add(egui::DragValue::new(&mut self.settings.lock_after).range(0..=1440).speed(0.2).suffix(" min"));
             });
             if p != Protection::Sealed {
-                ui.label(RichText::new("Le verrouillage demande un PIN et un coffre ouvert.").color(t.muted).size(12.0));
+                ui.label(RichText::new(tr("Le verrouillage demande un PIN et un coffre ouvert.")).color(t.muted).size(12.0));
             }
             if ui.button(label).clicked() {
                 next = Next::Open(if p == Protection::Locked { Modal::unlock() } else { Modal::new_pin(p == Protection::Sealed) });
             }
 
-            section(ui, t, "Raccourcis");
+            section(ui, t, tr("Raccourcis"));
             egui::Grid::new("keys").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
                 for (k, v) in [
-                    ("Ctrl+Entrée", "Anonymiser et copier"),
-                    ("Ctrl+Maj+Entrée", "Restaurer et copier"),
-                    ("Alt+clic", "Ajouter ou retirer un curseur"),
-                    ("Molette+glisser", "Sélectionner une colonne (ou Alt+glisser)"),
-                    ("Ctrl+L", "Verrouiller le coffre"),
-                    ("Ctrl+1, Ctrl+2", "Anonymisation, Comparaison"),
-                    ("Alt+1 à Alt+4", "Panneaux de gauche"),
-                    ("Ctrl+K", "Afficher ou masquer le panneau"),
-                    ("F7, Maj+F7", "Différence suivante, précédente"),
-                    ("Ctrl+,", "Réglages"),
+                    (tr("Ctrl+Entrée"), tr("Anonymiser et copier")),
+                    (tr("Ctrl+Maj+Entrée"), tr("Restaurer et copier")),
+                    (tr("Alt+clic"), tr("Ajouter ou retirer un curseur")),
+                    (tr("Molette+glisser"), tr("Sélectionner une colonne (ou Alt+glisser)")),
+                    ("Ctrl+L", tr("Verrouiller le coffre")),
+                    ("Ctrl+1, Ctrl+2", tr("Anonymisation, Comparaison")),
+                    (tr("Alt+1 à Alt+4"), tr("Panneaux de gauche")),
+                    ("Ctrl+K", tr("Afficher ou masquer le panneau")),
+                    (tr("F7, Maj+F7"), tr("Différence suivante, précédente")),
+                    ("Ctrl+,", tr("Réglages")),
                 ] {
                     ui.label(RichText::new(k).monospace().color(t.muted));
                     ui.label(v);

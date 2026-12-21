@@ -3,6 +3,7 @@ use caviar::{model::Store, ui::App};
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    caviar::lang::set("");
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/caviar.png")).expect("icône valide");
     let viewport = egui::ViewportBuilder::default()
         .with_title("Caviar")

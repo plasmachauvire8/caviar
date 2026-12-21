@@ -10,6 +10,8 @@ mod widgets;
 use crate::clipboard;
 use crate::diff::Diff;
 use crate::engine::{self, suspects::Suspect, Keyword, Kind, Mapping, Output, Request, Row};
+use crate::lang::{self, count, tr};
+use crate::trf;
 use crate::model::{Loaded, Protection, Settings, Store, Workspace};
 use compare::Compare;
 use editor::{Editor, EditorOut, Look, Mark, MenuAction, Paint};
@@ -41,11 +43,11 @@ pub enum Panel {
     History,
 }
 
-const PANELS: [(Panel, &str, &str, Key); 4] = [
-    (Panel::Keywords, icon::TAG, "Mots-clés", Key::Num1),
-    (Panel::Rules, icon::SHIELD, "Règles", Key::Num2),
-    (Panel::Mapping, icon::LINK, "Correspondances", Key::Num3),
-    (Panel::History, icon::HISTORY, "Historique", Key::Num4),
+const PANELS: [(Panel, &str, Key); 4] = [
+    (Panel::Keywords, icon::TAG, Key::Num1),
+    (Panel::Rules, icon::SHIELD, Key::Num2),
+    (Panel::Mapping, icon::LINK, Key::Num3),
+    (Panel::History, icon::HISTORY, Key::Num4),
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -59,6 +61,20 @@ pub enum Side {
     Left,
     Right,
 }
+fn panel_name(p: Panel) -> &'static str {
+    match p {
+        Panel::Keywords => tr("Mots-clés"),
+        Panel::Rules => tr("Règles"),
+        Panel::Mapping => tr("Correspondances"),
+        Panel::History => tr("Historique"),
+    }
+}
+
+/// Le nom d'origine du premier espace suit la langue ; les autres sont ceux de l'utilisateur.
+fn shown_name(w: &Workspace) -> &str {
+    if w.name == crate::model::DEFAULT_NAME { tr("Défaut") } else { &w.name }
+}
+
 impl Side {
     fn i(self) -> usize {
         self as usize
@@ -160,6 +176,9 @@ impl App {
             theme_key: None,
             last_activity: Instant::now(),
         };
+        if let Some(e) = lang::errors().first() {
+            app.notify(trf!("Fichier de langue ignoré : {e}", e = e), true);
+        }
         if let Some(w) = loaded.warning {
             app.notify(w, true);
         }
@@ -208,7 +227,7 @@ impl App {
         self.unsaved = None;
         self.saved_settings = self.settings.clone();
         if let Err(e) = self.store.save(&self.settings, &self.workspaces, self.active) {
-            self.notify(format!("Enregistrement impossible : {e}"), true);
+            self.notify(trf!("Enregistrement impossible : {e}", e = e), true);
         }
     }
 
@@ -220,6 +239,9 @@ impl App {
     // ------------------------------------------------------------------ image
 
     pub fn frame(&mut self, ctx: &Context) {
+        if lang::set(&self.settings.language) {
+            self.job.touch(); // les libellés et la note suivent la langue
+        }
         let system_dark = ctx.input(|i| i.raw.system_theme) != Some(egui::Theme::Light);
         let theme = Theme::new(&self.settings, system_dark);
         if self.theme_key != Some(theme.dark) {
@@ -291,7 +313,7 @@ impl App {
                     self.notify(m, false);
                 }
             }
-            None => self.notify("Copie impossible : presse-papiers occupé par une autre application", true),
+            None => self.notify(tr("Copie impossible : presse-papiers occupé par une autre application"), true),
         }
     }
 
@@ -313,7 +335,7 @@ impl App {
             if let Some((seq, _)) = self.clip.filter(|c| c.1 <= now) {
                 self.clip = None;
                 if clipboard::clear_if_ours(seq) {
-                    self.notify("Presse-papiers vidé", false);
+                    self.notify(tr("Presse-papiers vidé"), false);
                 }
             }
         }
@@ -362,7 +384,7 @@ impl App {
         let saved = self.store.lock(&mut self.settings, &self.workspaces, self.active, extra);
         self.toast = None;
         if let Err(e) = saved {
-            self.notify(format!("Enregistrement impossible : {e}"), true);
+            self.notify(trf!("Enregistrement impossible : {e}", e = e), true);
         }
         if !self.store.is_locked() {
             return; // chiffrement refusé par Windows : mieux vaut garder la session que la perdre
@@ -512,7 +534,7 @@ impl App {
                     self.copy_when_done = false;
                     let w = self.ws();
                     let text = if forward { w.right.clone() } else { w.left.clone() };
-                    self.copy(&text, Some(if forward { "Texte anonymisé copié" } else { "Texte restauré copié" }));
+                    self.copy(&text, Some(if forward { tr("Texte anonymisé copié") } else { tr("Texte restauré copié") }));
                 }
             }
         }
@@ -548,7 +570,7 @@ impl App {
             } else if hit(ctrl, Key::Enter) {
                 self.run(true);
             }
-            for (p, _, _, key) in PANELS {
+            for (p, _, key) in PANELS {
                 if hit(Modifiers::ALT, key) {
                     self.toggle_panel(p);
                 }
@@ -601,13 +623,13 @@ impl App {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let read = std::fs::metadata(path).and_then(|m| {
             if m.len() > FILE_LIMIT {
-                return Err(std::io::Error::other("plus de 50 Mo"));
+                return Err(std::io::Error::other(tr("plus de 50 Mo")));
             }
             std::fs::read(path)
         });
         match read {
             Ok(b) => self.set_text(side, decode(&b), Some(name)),
-            Err(e) => self.notify(format!("{name} : ouverture impossible ({e})"), true),
+            Err(e) => self.notify(trf!("{name} : ouverture impossible ({e})", name = name, e = e), true),
         }
     }
 
@@ -651,12 +673,12 @@ impl App {
             let mid = Rect::from_center_size(full.center(), vec2(270.0, 28.0));
             ui.scope_builder(UiBuilder::new().max_rect(mid), |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                    segmented(ui, t, &mut self.mode, &[(Mode::Anonymize, "Anonymisation"), (Mode::Compare, "Comparaison")]);
+                    segmented(ui, t, &mut self.mode, &[(Mode::Anonymize, tr("Anonymisation")), (Mode::Compare, tr("Comparaison"))]);
                 });
             });
             let right = Rect::from_min_max(egui::pos2(full.right() - 28.0, full.top()), full.max);
             ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
-                if icon_button(ui, t, icon::GEAR, "Réglages (Ctrl+,)", false).clicked() {
+                if icon_button(ui, t, icon::GEAR, tr("Réglages (Ctrl+,)"), false).clicked() {
                     self.open_settings();
                 }
             });
@@ -664,30 +686,30 @@ impl App {
     }
 
     fn workspace_menu(&mut self, ui: &mut Ui, t: &Theme) {
-        let name = format!("{}  ", self.workspaces[self.active].name);
+        let name = format!("{}  ", shown_name(&self.workspaces[self.active]));
         let label = (RichText::new(name).family(theme::bold()), RichText::new(icon::DOWN).font(egui::FontId::new(8.0, theme::icons())));
         let button = egui::Button::new(label).fill(egui::Color32::TRANSPARENT).stroke(Stroke::NONE);
         let mut go = None;
         egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
             ui.set_min_width(210.0);
             for (i, w) in self.workspaces.iter().enumerate() {
-                if ui.selectable_label(i == self.active, &w.name).clicked() {
+                if ui.selectable_label(i == self.active, shown_name(w)).clicked() {
                     go = Some(i);
                     ui.close();
                 }
             }
             ui.separator();
-            let current = self.workspaces[self.active].name.clone();
-            if ui.button("Nouvel espace…").clicked() {
+            let current = shown_name(&self.workspaces[self.active]).to_owned();
+            if ui.button(tr("Nouvel espace…")).clicked() {
                 self.modal = Some(Modal::name(modals::Naming::New, ""));
             }
-            if ui.button("Dupliquer…").clicked() {
-                self.modal = Some(Modal::name(modals::Naming::Duplicate, &format!("{current} (copie)")));
+            if ui.button(tr("Dupliquer…")).clicked() {
+                self.modal = Some(Modal::name(modals::Naming::Duplicate, &trf!("{name} (copie)", name = current)));
             }
-            if ui.button("Renommer…").clicked() {
+            if ui.button(tr("Renommer…")).clicked() {
                 self.modal = Some(Modal::name(modals::Naming::Rename, &current));
             }
-            if self.workspaces.len() > 1 && ui.button(RichText::new("Supprimer…").color(t.warn)).clicked() {
+            if self.workspaces.len() > 1 && ui.button(RichText::new(tr("Supprimer…")).color(t.warn)).clicked() {
                 self.modal = Some(Modal::DeleteWorkspace);
             }
         });
@@ -709,8 +731,8 @@ impl App {
                 ui.add_space((ui.ctx().content_rect().center().x - width / 2.0 - ui.cursor().left()).max(0.0));
                 let s = &mut self.settings;
                 for (on, glyph, tip) in [
-                    (&mut s.wrap, icon::WRAP, "Retour à la ligne automatique"),
-                    (&mut s.line_numbers, icon::NUMBERS, "Numéros de ligne"),
+                    (&mut s.wrap, icon::WRAP, tr("Retour à la ligne automatique")),
+                    (&mut s.line_numbers, icon::NUMBERS, tr("Numéros de ligne")),
                 ] {
                     if bar_icon(ui, t, glyph, tip, *on).clicked() {
                         *on = !*on;
@@ -718,11 +740,11 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (text, color, tip) = match self.protection() {
-                        _ if !self.store.is_writable() => ("Rien n'est enregistré", t.warn, "Caviar est déjà ouvert ailleurs, ou son fichier est inaccessible"),
+                        _ if !self.store.is_writable() => (tr("Rien n'est enregistré"), t.warn, tr("Caviar est déjà ouvert ailleurs, ou son fichier est inaccessible")),
                         Protection::NotNeeded => ("", t.muted, ""),
-                        Protection::NeedsPin => ("Listes non enregistrées · définir un PIN", t.warn, "Sans PIN, mots-clés, espaces et exclusions sont perdus à la fermeture"),
-                        Protection::Sealed => ("Coffre ouvert · verrouiller", t.muted, "Données chiffrées par le PIN et le compte Windows (Ctrl+L)"),
-                        Protection::Locked => ("Coffre fermé · ouvrir", t.warn, "Cette session n'est pas enregistrée"),
+                        Protection::NeedsPin => (tr("Listes non enregistrées · définir un PIN"), t.warn, tr("Sans PIN, mots-clés, espaces et exclusions sont perdus à la fermeture")),
+                        Protection::Sealed => (tr("Coffre ouvert · verrouiller"), t.muted, tr("Données chiffrées par le PIN et le compte Windows (Ctrl+L)")),
+                        Protection::Locked => (tr("Coffre fermé · ouvrir"), t.warn, tr("Cette session n'est pas enregistrée")),
                     };
                     if !text.is_empty() && link(ui, t, text, color).on_hover_text(tip).clicked() {
                         match self.protection() {
@@ -747,15 +769,15 @@ impl App {
     fn anonymize_status(&mut self, ui: &mut Ui, t: &Theme) {
         let total: usize = self.counts.iter().sum();
         let on = self.tool == Some(Tool::Replacements);
-        let verb = if self.workspaces[self.active].from_left { "remplacement" } else { "restauration" };
-        if link(ui, t, &plural(total, verb), t.text).on_hover_text("Afficher la liste").clicked() {
+        let verb = if self.workspaces[self.active].from_left { ("remplacement", "remplacements") } else { ("restauration", "restaurations") };
+        if link(ui, t, &count(total, verb.0, verb.1), t.text).on_hover_text(tr("Afficher la liste")).clicked() {
             self.filter = None;
             self.tool = if on { None } else { Some(Tool::Replacements) };
         }
         let kinds = [
-            (Kind::Ip, plural_as(self.counts[0], "IP", "IP"), t.ip),
-            (Kind::Keyword, plural_as(self.counts[1], "mot-clé", "mots-clés"), t.keyword),
-            (Kind::Detection, plural(self.counts[2], "détection"), t.detection),
+            (Kind::Ip, count(self.counts[0], "IP", "IP"), t.ip),
+            (Kind::Keyword, count(self.counts[1], "mot-clé", "mots-clés"), t.keyword),
+            (Kind::Detection, count(self.counts[2], "détection", "détections"), t.detection),
         ];
         for (kind, text, colors) in kinds {
             let selected = on && self.filter == Some(kind);
@@ -764,8 +786,8 @@ impl App {
             }
         }
         if !self.suspects.is_empty() {
-            let text = format!("{} à vérifier", self.suspects.len());
-            let r = link(ui, t, &text, t.warn).on_hover_text("Restés en clair, mais ressemblent à des noms");
+            let text = trf!("{n} à vérifier", n = self.suspects.len());
+            let r = link(ui, t, &text, t.warn).on_hover_text(tr("Restés en clair, mais ressemblent à des noms"));
             if r.clicked() {
                 self.tool = if self.tool == Some(Tool::Review) { None } else { Some(Tool::Review) };
             }
@@ -779,12 +801,12 @@ impl App {
         let mut hovered = None;
         for (side, rect) in [(Side::Left, left), (Side::Right, right)] {
             let i = side.i();
-            let title = ["Original", "Anonymisé"][i];
+            let title = [tr("Original"), tr("Anonymisé")][i];
             let body = self.pane(ui, t, rect, side, title, "");
             let look = self.look(t);
             let w = &mut self.workspaces[self.active];
             let text = if i == 0 { &mut w.left } else { &mut w.right };
-            let hint = ["Coller ou déposer ici le texte à anonymiser", "Coller ici une réponse à restaurer"][i];
+            let hint = [tr("Coller ou déposer ici le texte à anonymiser"), tr("Coller ici une réponse à restaurer")][i];
             let mut child = ui.new_child(UiBuilder::new().max_rect(body).id_salt(i));
             let id = Id::new(("anonymize", i));
             let out = self.editors[i].show(&mut child, id, text, &look, &[], self.linked, hint);
@@ -808,7 +830,7 @@ impl App {
         let mut col = ui.new_child(UiBuilder::new().max_rect(Rect::from_center_size(mid.center(), vec2(32.0, 116.0))));
         col.spacing_mut().item_spacing.y = 8.0;
         let forward = self.workspaces[self.active].from_left;
-        for (dir, glyph, tip) in [(true, icon::RIGHT, "Anonymiser et copier (Ctrl+Entrée)"), (false, icon::LEFT, "Restaurer et copier (Ctrl+Maj+Entrée)")] {
+        for (dir, glyph, tip) in [(true, icon::RIGHT, tr("Anonymiser et copier (Ctrl+Entrée)")), (false, icon::LEFT, tr("Restaurer et copier (Ctrl+Maj+Entrée)"))] {
             let (r, resp) = col.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::click());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
             let on = dir == forward;
@@ -823,10 +845,10 @@ impl App {
         }
         col.add_space(2.0);
         col.vertical_centered(|ui| {
-            if icon_button(ui, t, icon::COMPARE, "Comparer ces deux textes", false).clicked() {
+            if icon_button(ui, t, icon::COMPARE, tr("Comparer ces deux textes"), false).clicked() {
                 let w = &self.workspaces[self.active];
                 self.compare.texts = [w.left.clone(), w.right.clone()];
-                self.compare.names = ["Original".into(), "Anonymisé".into()];
+                self.compare.names = [tr("Original").into(), tr("Anonymisé").into()];
                 self.compare.job.touch();
                 self.mode = Mode::Compare;
             }
@@ -867,7 +889,7 @@ impl App {
             self.settings.exclusions.push(v.clone());
             self.settings.exclusions.sort();
         }
-        self.notify(format!("« {v} » ne sera plus remplacé"), false);
+        self.notify(trf!("« {v} » ne sera plus remplacé", v = v), false);
         self.changed();
     }
 
@@ -884,23 +906,23 @@ impl App {
         let mut h = ui.new_child(UiBuilder::new().max_rect(head.shrink2(vec2(10.0, 3.0))).id_salt(("head", side.i())));
         h.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            if icon_button(ui, t, icon::CLOSE, &format!("Vider : {title}"), false).clicked() {
+            if icon_button(ui, t, icon::CLOSE, &trf!("Vider : {title}", title = title), false).clicked() {
                 self.set_text(side, String::new(), None);
             }
-            if icon_button(ui, t, icon::SAVE, "Enregistrer sous…", false).clicked() {
+            if icon_button(ui, t, icon::SAVE, tr("Enregistrer sous…"), false).clicked() {
                 self.export(side);
             }
-            if icon_button(ui, t, icon::COPY, &format!("Copier : {title}"), false).clicked() {
+            if icon_button(ui, t, icon::COPY, &trf!("Copier : {title}", title = title), false).clicked() {
                 let text = self.text(side).to_owned();
-                self.copy(&text, Some("Copié, hors historique Windows"));
+                self.copy(&text, Some(tr("Copié, hors historique Windows")));
             }
-            if icon_button(ui, t, icon::PASTE, "Remplacer par le presse-papiers", false).clicked() {
+            if icon_button(ui, t, icon::PASTE, tr("Remplacer par le presse-papiers"), false).clicked() {
                 match clipboard::paste() {
                     Some(text) => self.set_text(side, text, None),
-                    None => self.notify("Le presse-papiers ne contient pas de texte", true),
+                    None => self.notify(tr("Le presse-papiers ne contient pas de texte"), true),
                 }
             }
-            if icon_button(ui, t, icon::OPEN, "Ouvrir un fichier…", false).clicked() {
+            if icon_button(ui, t, icon::OPEN, tr("Ouvrir un fichier…"), false).clicked() {
                 if let Some(p) = rfd::FileDialog::new().pick_file() {
                     self.load(&p, side);
                 }
@@ -914,10 +936,10 @@ impl App {
     }
 
     fn export(&mut self, side: Side) {
-        if let Some(p) = rfd::FileDialog::new().set_file_name("texte.txt").save_file() {
+        if let Some(p) = rfd::FileDialog::new().set_file_name(tr("texte.txt")).save_file() {
             match std::fs::write(&p, self.text(side)) {
-                Ok(()) => self.notify(format!("Enregistré : {}", p.display()), false),
-                Err(e) => self.notify(format!("Enregistrement impossible : {e}"), true),
+                Ok(()) => self.notify(trf!("Enregistré : {path}", path = p.display()), false),
+                Err(e) => self.notify(trf!("Enregistrement impossible : {e}", e = e), true),
             }
         }
     }
@@ -941,13 +963,6 @@ fn split(r: Rect, gutter: f32) -> [Rect; 3] {
         Rect::from_min_max(egui::pos2(a, r.top()), egui::pos2(b, r.bottom())),
         Rect::from_min_max(egui::pos2(b, r.top()), r.max),
     ]
-}
-
-fn plural(n: usize, word: &str) -> String {
-    plural_as(n, word, &format!("{word}s"))
-}
-fn plural_as(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n > 1 { many } else { one })
 }
 
 /// UTF-8, UTF-16 avec BOM, sinon Windows-1252 ; fins de ligne ramenées à « \n ».

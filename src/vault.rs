@@ -1,5 +1,6 @@
 //! Coffre : Argon2id(PIN) -> XChaCha20-Poly1305, puis DPAPI (compte Windows).
 //! Il faut donc à la fois le PIN et la session Windows de l'utilisateur.
+use crate::lang::tr;
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chacha20poly1305::{aead::Aead, KeyInit, XChaCha20Poly1305, XNonce};
@@ -51,10 +52,10 @@ impl Key {
 
     pub fn open(&self, sealed: &Sealed) -> Result<Zeroizing<Vec<u8>>, OpenError> {
         let bad = |e: &str| OpenError::Unreadable(e.to_owned());
-        let raw = B64.decode(&sealed.data).map_err(|_| bad("données invalides"))?;
-        let raw = dpapi(&raw, false).map_err(|_| bad("lié à un autre compte Windows, ou abîmé"))?;
+        let raw = B64.decode(&sealed.data).map_err(|_| bad(tr("données invalides")))?;
+        let raw = dpapi(&raw, false).map_err(|_| bad(tr("lié à un autre compte Windows, ou abîmé")))?;
         if raw.len() < 24 {
-            return Err(bad("données tronquées"));
+            return Err(bad(tr("données tronquées")));
         }
         XChaCha20Poly1305::new((&self.bytes).into())
             .decrypt(XNonce::from_slice(&raw[..24]), &raw[24..])
@@ -67,7 +68,7 @@ impl Key {
         getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
         let cipher = XChaCha20Poly1305::new((&self.bytes).into());
         let mut data = nonce.to_vec();
-        data.extend(cipher.encrypt(XNonce::from_slice(&nonce), plain).map_err(|_| "chiffrement impossible")?);
+        data.extend(cipher.encrypt(XNonce::from_slice(&nonce), plain).map_err(|_| tr("chiffrement impossible"))?);
         Ok(Sealed { salt: B64.encode(self.salt), data: B64.encode(dpapi(&data, true)?) })
     }
 }
@@ -81,7 +82,7 @@ pub enum OpenError {
 impl Sealed {
     pub fn open(&self, pin: &str) -> Result<(Key, Zeroizing<Vec<u8>>), OpenError> {
         let salt = B64.decode(&self.salt).ok().and_then(|s| s.try_into().ok());
-        let salt = salt.ok_or_else(|| OpenError::Unreadable("sel invalide".into()))?;
+        let salt = salt.ok_or_else(|| OpenError::Unreadable(tr("sel invalide").into()))?;
         let key = Key::derive(pin, salt).map_err(OpenError::Unreadable)?;
         let plain = key.open(self)?;
         Ok((key, plain))

@@ -2,6 +2,8 @@
 use crate::diff::Ignore;
 use crate::engine::detectors::{self, Detector, StoredDetector};
 use crate::engine::{Keyword, Mapping, Options};
+use crate::lang::tr;
+use crate::trf;
 use crate::vault::{Key, OpenError, Sealed};
 use serde::{Deserialize, Serialize};
 use std::io::{ErrorKind, Write};
@@ -22,6 +24,8 @@ pub enum Tone {
 #[serde(default)]
 pub struct Settings {
     pub tone: Tone,
+    /// Code de langue, ex. « en » ; vide : celle de Windows.
+    pub language: String,
     pub live: bool,
     pub auto_copy: bool,
     pub sync_scroll: bool,
@@ -41,6 +45,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             tone: Tone::default(),
+            language: String::new(),
             live: true,
             auto_copy: false,
             sync_scroll: true,
@@ -324,24 +329,24 @@ impl Store {
         let instance = hold(&path);
         let mut writable = instance.is_some();
         if !writable {
-            warning = Some("Caviar est déjà ouvert : rien ne sera enregistré depuis cette fenêtre".into());
+            warning = Some(tr("Caviar est déjà ouvert : rien ne sera enregistré depuis cette fenêtre").into());
         }
         // Un fichier présent mais illisible ne doit jamais être écrasé : il contient peut-être un coffre.
         let file = match std::fs::read(&path) {
             Ok(b) => serde_json::from_slice::<File>(&b).unwrap_or_else(|e| {
                 let aside = path.with_extension(format!("illisible-{}.json", now()));
                 if writable && std::fs::rename(&path, &aside).is_ok() {
-                    warning = Some(format!("Réglages illisibles ({e}). Fichier conservé : {}", aside.display()));
+                    warning = Some(trf!("Réglages illisibles ({e}). Fichier conservé : {path}", e = e, path = aside.display()));
                 } else {
                     writable = false;
-                    warning = Some(format!("Réglages illisibles ({e}). Rien ne sera enregistré."));
+                    warning = Some(trf!("Réglages illisibles ({e}). Rien ne sera enregistré.", e = e));
                 }
                 File::default()
             }),
             Err(e) if e.kind() == ErrorKind::NotFound => File::default(),
             Err(e) => {
                 writable = false;
-                warning = Some(format!("Réglages inaccessibles ({e}). Rien ne sera enregistré."));
+                warning = Some(trf!("Réglages inaccessibles ({e}). Rien ne sera enregistré.", e = e));
                 File::default()
             }
         };
@@ -407,13 +412,13 @@ impl Store {
     /// Premier PIN, ou nouveau PIN après contrôle de l'actuel.
     pub fn set_pin(&mut self, current: &str, pin: &str) -> Result<(), String> {
         if self.locked.is_some() {
-            return Err("Ouvrir d'abord le coffre.".into());
+            return Err(tr("Ouvrir d'abord le coffre.").into());
         }
         if self.key.is_some() {
             self.wait()?;
             if !self.key.as_ref().is_some_and(|k| k.matches(current)) {
                 self.guard = Guard { fails: self.guard.fails + 1, last: now() };
-                return Err("PIN actuel incorrect.".into());
+                return Err(tr("PIN actuel incorrect.").into());
             }
             self.guard = Guard::default();
         }
@@ -424,14 +429,14 @@ impl Store {
     fn wait(&self) -> Result<(), String> {
         match self.guard.wait() {
             0 => Ok(()),
-            w => Err(format!("Trop d'essais. Nouvel essai dans {} min {:02} s.", w / 60, w % 60)),
+            w => Err(trf!("Trop d'essais. Nouvel essai dans {min} min {sec} s.", min = w / 60, sec = w % 60)),
         }
     }
 
     /// Enregistre, garde la session chiffrée en mémoire et oublie la clé. Sans PIN, impossible.
     /// L'appelant efface ensuite tout ce qu'il affiche.
     pub fn lock(&mut self, settings: &mut Settings, ws: &[Workspace], active: usize, extra: Vec<String>) -> Result<(), String> {
-        let key = self.key.as_ref().ok_or("aucun PIN défini")?;
+        let key = self.key.as_ref().ok_or(tr("aucun PIN défini"))?;
         let vault = seal_workspaces(key, settings, ws, active)?;
         let one = |w: &Workspace| (StoredWorkspace::complete(w), w.left.clone(), w.right.clone(), w.from_left);
         let s = Session { active, list: ws.iter().map(one).collect(), exclusions: settings.exclusions.clone(), extra };
@@ -445,7 +450,7 @@ impl Store {
 
     /// Ouvre le coffre ; les exclusions rejoignent les réglages.
     pub fn unlock(&mut self, pin: &str, settings: &mut Settings) -> Result<Unlocked, String> {
-        let sealed = self.locked.clone().ok_or("coffre déjà ouvert")?;
+        let sealed = self.locked.clone().ok_or(tr("coffre déjà ouvert"))?;
         self.wait()?;
         let (key, json) = match sealed.open(pin) {
             Ok(x) => x,
@@ -453,13 +458,13 @@ impl Store {
                 self.guard = Guard { fails: self.guard.fails + 1, last: now() };
                 self.write(&mut File { settings: settings.clone(), guard: self.guard, vault: Some(sealed), plain: None })?;
                 return Err(match FREE_TRIES.saturating_sub(self.guard.fails) {
-                    0 => "PIN incorrect.".into(),
-                    n => format!("PIN incorrect. Essais avant temporisation : {n}."),
+                    0 => tr("PIN incorrect.").into(),
+                    n => trf!("PIN incorrect. Essais avant temporisation : {n}.", n = n),
                 });
             }
-            Err(OpenError::Unreadable(e)) => return Err(format!("Coffre illisible : {e}.")),
+            Err(OpenError::Unreadable(e)) => return Err(trf!("Coffre illisible : {e}.", e = e)),
         };
-        let bad = |e: serde_json::Error| format!("Coffre illisible : {e}");
+        let bad = |e: serde_json::Error| trf!("Coffre illisible : {e}", e = e);
         // La session gardée au verrouillage est plus complète que le coffre du disque.
         let session = self.session.as_ref().and_then(|s| key.open(s).ok());
         let (mut workspaces, active, exclusions, extra) = match session {

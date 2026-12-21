@@ -1,4 +1,4 @@
-//! Captures de l'interface avec des données fictives : `cargo run --example captures -- <dossier>`
+//! Captures de l'interface avec des données fictives : `cargo run --example captures -- <dossier> [langue]`
 use caviar::engine::Keyword;
 use caviar::model::{Store, Tone};
 use caviar::ui::{App, Mode, Panel, Tool};
@@ -12,6 +12,7 @@ type Step = (&'static str, fn(&mut App));
 const STEPS: [Step; 8] = [
     ("1-ilots-sombre", |a| {
         a.settings_mut().tone = Tone::Sombre;
+        a.settings_mut().language = std::env::args().nth(2).unwrap_or_default();
         let w = a.workspace();
         w.left = LOG.repeat(8);
         for (f, r) in [("acme", "CLIENT_01"), ("srv-prod", "HOST1"), ("projet-atlas", "PROJET_A")] {
@@ -25,7 +26,7 @@ const STEPS: [Step; 8] = [
     }),
     ("4-comparaison-clair", |a| {
         a.mode = Mode::Compare;
-        a.set_comparison(&(A.to_owned() + &"ligne commune\n".repeat(30)), &(B.to_owned() + &"ligne commune\n".repeat(30)));
+        a.set_comparison(&(A.to_owned() + &"common line\n".repeat(30)), &(B.to_owned() + &"common line\n".repeat(30)));
     }),
     ("5-comparaison-sombre", |a| a.settings_mut().tone = Tone::Sombre),
     ("6-correspondances", |a| {

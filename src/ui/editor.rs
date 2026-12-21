@@ -2,6 +2,7 @@
 use super::carets::{Caret, Carets, Move};
 use super::theme::{Theme, LINE_HEIGHT};
 use crate::engine::Kind;
+use crate::lang::tr;
 use eframe::egui::{
     self,
     text::{CCursor, CCursorRange, LayoutJob, LayoutSection},
@@ -438,21 +439,21 @@ impl Editor {
         let target = self.menu_text.clone();
         resp.context_menu(|ui| {
             if target.is_empty() {
-                ui.label(egui::RichText::new("Sélectionner un mot d'abord").color(t.muted));
+                ui.label(egui::RichText::new(tr("Sélectionner un mot d'abord")).color(t.muted));
                 return;
             }
             let short: String = target.chars().take(36).collect();
             ui.label(egui::RichText::new(short).monospace().color(t.muted));
             ui.separator();
-            if ui.button("Ajouter comme mot-clé").clicked() {
+            if ui.button(tr("Ajouter comme mot-clé")).clicked() {
                 out.action = Some(MenuAction::AddKeyword(target.clone()));
                 ui.close();
             }
-            if ui.button("Ne jamais remplacer").clicked() {
+            if ui.button(tr("Ne jamais remplacer")).clicked() {
                 out.action = Some(MenuAction::Exclude(target.clone()));
                 ui.close();
             }
-            if ui.button("Copier").clicked() {
+            if ui.button(tr("Copier")).clicked() {
                 ui.ctx().copy_text(target.clone());
                 ui.close();
             }

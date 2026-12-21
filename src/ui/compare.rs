@@ -2,8 +2,9 @@
 use super::editor::{Editor, Mark, Paint};
 use super::theme::Theme;
 use super::widgets::{icon, bar_icon, link, pill};
-use super::{plural_as, split, App, Job, MenuAction, Side};
+use super::{split, App, Job, MenuAction, Side};
 use crate::diff::{Change, Diff};
+use crate::lang::{count, tr};
 use eframe::egui::{self, pos2, vec2, Color32, Id, Mesh, Rect, Shape, Ui, UiBuilder};
 use std::ops::Range;
 use zeroize::Zeroize;
@@ -69,7 +70,7 @@ impl App {
         for (side, rect) in [(Side::Left, left), (Side::Right, right)] {
             let i = side.i();
             let name = self.compare.names[i].clone();
-            let body = self.pane(ui, t, rect, side, ["Gauche", "Droite"][i], &name);
+            let body = self.pane(ui, t, rect, side, [tr("Gauche"), tr("Droite")][i], &name);
             let look = self.look(t);
             let c = &mut self.compare;
             let bands: Vec<(Range<usize>, Color32)> = c
@@ -83,7 +84,7 @@ impl App {
                     (r.clone(), if r.is_empty() { strong } else { color(t, b.change) })
                 })
                 .collect();
-            let hint = ["Coller, ouvrir ou déposer le premier texte", "Coller, ouvrir ou déposer le second texte"][i];
+            let hint = [tr("Coller, ouvrir ou déposer le premier texte"), tr("Coller, ouvrir ou déposer le second texte")][i];
             let mut child = ui.new_child(UiBuilder::new().max_rect(body).id_salt(("compare", i)));
             let out = c.editors[i].show(&mut child, Id::new(("compare", i)), &mut c.texts[i], &look, &bands, None, hint);
             if out.changed {
@@ -147,10 +148,10 @@ impl App {
                 continue;
             }
             let at = |x, y: f32| Rect::from_min_size(pos2(x, y), vec2(18.0, 18.0));
-            if arrow(&mut ui, t, at(mid.left() + 5.0, l.0 + 1.0), i, "", icon::RIGHT, "Recopier vers la droite") {
+            if arrow(&mut ui, t, at(mid.left() + 5.0, l.0 + 1.0), i, "", icon::RIGHT, tr("Recopier vers la droite")) {
                 apply = Some((i, true));
             }
-            if arrow(&mut ui, t, at(mid.right() - 23.0, r.0 + 1.0), i, "d", icon::LEFT, "Recopier vers la gauche") {
+            if arrow(&mut ui, t, at(mid.right() - 23.0, r.0 + 1.0), i, "d", icon::LEFT, tr("Recopier vers la gauche")) {
                 apply = Some((i, false));
             }
         }
@@ -166,34 +167,34 @@ impl App {
         let n = c.diff.blocks.len();
         let empty = c.texts.iter().all(String::is_empty);
         let text = match (n, c.current) {
-            _ if empty => "Aucun texte".to_owned(),
-            (0, _) if c.job.stale || c.job.running => "Calcul…".into(),
-            (0, _) => "Textes identiques".into(),
-            (_, Some(i)) => format!("{} / {}", i + 1, plural_as(n, "différence", "différences")),
-            _ => plural_as(n, "différence", "différences"),
+            _ if empty => tr("Aucun texte").to_owned(),
+            (0, _) if c.job.stale || c.job.running => tr("Calcul…").into(),
+            (0, _) => tr("Textes identiques").into(),
+            (_, Some(i)) => format!("{} / {}", i + 1, count(n, "différence", "différences")),
+            _ => count(n, "différence", "différences"),
         };
         if link(ui, t, &text, t.text).clicked() {
             c.step(1);
         }
         ui.add_enabled_ui(n > 0, |ui| {
-            if bar_icon(ui, t, icon::UP, "Différence précédente (Maj+F7)", false).clicked() {
+            if bar_icon(ui, t, icon::UP, tr("Différence précédente (Maj+F7)"), false).clicked() {
                 c.step(-1);
             }
-            if bar_icon(ui, t, icon::DOWN, "Différence suivante (F7)", false).clicked() {
+            if bar_icon(ui, t, icon::DOWN, tr("Différence suivante (F7)"), false).clicked() {
                 c.step(1);
             }
         });
-        if bar_icon(ui, t, icon::SWAP, "Échanger gauche et droite", false).clicked() {
+        if bar_icon(ui, t, icon::SWAP, tr("Échanger gauche et droite"), false).clicked() {
             c.texts.swap(0, 1);
             c.names.swap(0, 1);
             c.current = None;
             c.job.touch();
         }
         ui.add_space(8.0);
-        ui.label(egui::RichText::new("Ignorer").size(12.0).color(t.muted));
+        ui.label(egui::RichText::new(tr("Ignorer")).size(12.0).color(t.muted));
         let ig = &mut self.settings.ignore;
         let mut changed = false;
-        for (on, label) in [(&mut ig.spaces, "espaces"), (&mut ig.case, "casse"), (&mut ig.times, "horodatages")] {
+        for (on, label) in [(&mut ig.spaces, tr("espaces")), (&mut ig.case, tr("casse")), (&mut ig.times, tr("horodatages"))] {
             let r = if *on { pill(ui, label, (t.accent, t.accent_bg), true) } else { link(ui, t, label, t.muted) };
             if r.clicked() {
                 *on = !*on;

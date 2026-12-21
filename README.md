@@ -2,59 +2,60 @@
 
 # Caviar
 
-Anonymise journaux et textes avant de les envoyer à une IA, un support ou un forum, puis restaure la réponse. Tout se passe sur le poste : aucun accès réseau.
+Anonymize logs and text before sending them to an AI, a support team or a forum, then restore the reply. Everything happens on your machine: no network access.
 
-*Windows desktop app that masks IPs, names, secrets and keywords in logs before you share them with an AI assistant or a support team, then restores the originals in the answer. Fully offline, written in Rust. The interface is in French.*
+**English** · [Français](README.fr.md)
 
-![Mode Anonymisation](docs/anonymisation.png)
+![Anonymize mode](docs/anonymize.png)
 
-## Télécharger
+## Download
 
-[Dernière version](https://github.com/plasmachauvire8/caviar/releases/latest) : un seul fichier, `Caviar.exe`, sans installation (Windows 10 et 11, 64 bits).
+[Latest release](https://github.com/plasmachauvire8/caviar/releases/latest): a single file, `Caviar.exe`, nothing to install (Windows 10 and 11, 64-bit).
 
-L'exécutable n'est pas signé : Windows SmartScreen peut afficher un avertissement. L'empreinte SHA-256 est donnée avec chaque version.
+The executable is not signed, so Windows SmartScreen may show a warning. Each release lists its SHA-256 hash.
 
-## Ce qu'il fait
+## What it does
 
-- **Remplacements cohérents et réversibles** : `srv-db01` devient toujours `SRV_01`. La réponse collée à droite retrouve ses vraies valeurs à gauche.
-- **Adresses IPv4** : une adresse privée reste privée, une publique reste publique, et deux machines du même réseau le restent.
-- **14 détections** : email, URL, secret, IPv6, MAC, SID, dossier utilisateur, serveur, compte, domaine, téléphone, IBAN, RIB, carte bancaire. Vos propres expressions régulières s'y ajoutent.
-- **À vérifier** : les éléments restés en clair qui ressemblent à des noms sont signalés.
-- **Comparaison** : deux textes côte à côte, blocs reliés, mots changés surlignés, recopie d'un bloc d'un côté à l'autre.
-- **Édition à plusieurs curseurs** : bouton du milieu + glisser, ou `Alt` + clic.
-- **Espaces de travail** séparés, par client ou par projet.
+- **Consistent, reversible replacements**: `srv-db01` always becomes `SRV_01`. Paste the reply on the right and the real values come back on the left.
+- **IPv4 addresses**: a private address stays private, a public one stays public, and two machines on the same network stay on the same network.
+- **14 detections**: email, URL, secret, IPv6, MAC, SID, user folder, server, user name, domain, phone number, IBAN, French bank account, payment card. Add your own regular expressions.
+- **To review**: items left as is that look like names are flagged.
+- **Compare**: two texts side by side, linked blocks, changed words highlighted, copy a block from one side to the other.
+- **Multiple cursors**: middle button + drag, or `Alt` + click.
+- **Separate workspaces**, per client or per project.
+- **English and French interface**, extensible with a single file.
 
-![Mode Comparaison](docs/comparaison.png)
+![Compare mode](docs/compare.png)
 
-Les détections reposent sur des motifs : elles peuvent manquer une valeur. Relisez le résultat avant de le partager.
+Detection relies on patterns and can miss a value. Review the result before sharing it.
 
-## Raccourcis
+## Shortcuts
 
-| Touches | Action |
+| Keys | Action |
 | --- | --- |
-| `Ctrl+Entrée` | Anonymiser et copier |
-| `Ctrl+Maj+Entrée` | Restaurer et copier |
-| `Ctrl+1`, `Ctrl+2` | Anonymisation, Comparaison |
-| `Alt+1` à `Alt+4` | Mots-clés, Règles, Correspondances, Historique |
-| `F7`, `Maj+F7` | Différence suivante, précédente |
-| `Ctrl+L` | Verrouiller le coffre |
+| `Ctrl+Enter` | Anonymize and copy |
+| `Ctrl+Shift+Enter` | Restore and copy |
+| `Ctrl+1`, `Ctrl+2` | Anonymize, Compare |
+| `Alt+1` to `Alt+4` | Keywords, Rules, Mappings, History |
+| `F7`, `Shift+F7` | Next, previous difference |
+| `Ctrl+L` | Lock the vault |
 
-## Sécurité
+## Security
 
-- Les textes restent en mémoire, sauf si vous activez la conservation de l'historique.
-- Mots-clés, noms d'espaces, exclusions et correspondances ne sont enregistrés que dans un coffre chiffré : Argon2id sur le PIN, XChaCha20-Poly1305, puis DPAPI (compte Windows).
-- Le coffre se verrouille après 15 minutes d'inactivité (réglable, 0 = jamais).
-- Les copies sont exclues de l'historique du presse-papiers et de sa synchronisation.
+- Texts stay in memory, unless you choose to keep the history.
+- Keywords, workspace names, exclusions and mappings are only saved in an encrypted vault: Argon2id on the PIN, XChaCha20-Poly1305, then DPAPI (Windows account).
+- The vault locks after 15 minutes of inactivity (adjustable, 0 = never).
+- Copies are kept out of the clipboard history and its cloud sync.
 
-Limites à connaître :
+Known limits:
 
-- Un programme lancé sous votre compte Windows peut copier le coffre et essayer des PIN sans être ralenti par l'application. Préférez une phrase à un code court.
-- Coffre ouvert, les données sont en clair dans la mémoire du programme.
-- Un PIN oublié n'est pas récupérable.
+- A program running under your Windows account can copy the vault and try PINs without being slowed down by the app. Prefer a phrase to a short code.
+- While the vault is open, data is in clear in the memory of the program.
+- A forgotten PIN cannot be recovered.
 
-La configuration est dans `%APPDATA%\Caviar\caviar.json`, ou à côté de `Caviar.exe` si un fichier `caviar.json` s'y trouve déjà.
+The configuration is in `%APPDATA%\Caviar\caviar.json`, or next to `Caviar.exe` if a `caviar.json` file is already there.
 
-## Essayer avec des données fictives
+## Try it with made-up data
 
 ```powershell
 cargo build --release
@@ -62,21 +63,30 @@ cargo run --release --example espace_test -- dist
 copy target\release\caviar.exe dist\Caviar.exe
 ```
 
-**PIN de l'espace de test : `caviar`.** Il est public et ne protège que des données inventées : ne le réutilisez pas pour un vrai coffre.
+**The PIN of the test workspace is `caviar`.** It is public and only protects invented data: do not reuse it for a real vault.
 
-L'espace « Test » contient quatre mots-clés, un motif personnalisé et trois textes dans l'historique (`Alt+4`). Les fichiers de `exemples/` servent aussi au mode Comparaison : glissez-y `config-avant.txt` et `config-apres.txt` ensemble. Un coffre étant lié au compte Windows qui l'a créé, cet espace se génère sur chaque poste.
+A vault is tied to the Windows account that created it, so this workspace is generated on each machine. The files in `exemples/` also work with Compare mode: drop `config-avant.txt` and `config-apres.txt` together.
 
-## Compiler
+## Add a language
 
-Rust stable et les outils de compilation Visual C++ :
+1. Copy `lang/en.json` to the language code, for example `lang/de.json`.
+2. Translate the values, never the keys (the French text), and keep every `{name}` as is. `_name` is the name shown in the settings; `_zero` is `plural` or `singular`, depending on what follows zero.
+3. To try it without compiling, put the file in a `lang` folder next to `Caviar.exe` and restart.
+4. To ship it with the app, open a pull request: the file is picked up at build time.
+
+Missing texts are shown in English. Scripts not covered by the Segoe UI font (Chinese, Japanese, Korean) would need an additional font.
+
+## Build
+
+Stable Rust and the Visual C++ build tools:
 
 ```powershell
 cargo build --release
 cargo test
 ```
 
-Le résultat est `target\release\caviar.exe`.
+The result is `target\release\caviar.exe`.
 
-## Licence
+## License
 
 [MIT](LICENSE) © Romain Chauviré

@@ -8,6 +8,8 @@ pub mod tokens;
 pub mod validate;
 
 use detectors::Detector;
+use crate::lang::{self, tr};
+use crate::trf;
 use fancy_regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -200,7 +202,7 @@ pub fn anonymize(text: &str, req: &Request, map: &mut Mapping) -> Output {
                 plan.add(Pending {
                     range: m.range(),
                     kind: Kind::Keyword,
-                    label: "Mot-clé".into(),
+                    label: tr("Mot-clé").into(),
                     action: Action::Text(k.replace.clone()),
                 });
             }
@@ -225,7 +227,7 @@ pub fn anonymize(text: &str, req: &Request, map: &mut Mapping) -> Output {
                 plan.add(Pending {
                     range: r,
                     kind: Kind::Detection,
-                    label: d.name.clone(),
+                    label: d.label().to_owned(),
                     action: Action::Token(d.token_or_default()),
                 });
             }
@@ -253,8 +255,8 @@ pub fn anonymize(text: &str, req: &Request, map: &mut Mapping) -> Output {
             plan.add(Pending {
                 range: r,
                 kind: Kind::Detection,
-                label: "Mode strict".into(),
-                action: Action::Token("NOM_{n}".into()),
+                label: tr("Mode strict").into(),
+                action: Action::Token(tr("NOM_{n}").into()),
             });
         }
     }
@@ -313,7 +315,7 @@ pub fn restore(text: &str, req: &Request, map: &Mapping) -> Output {
     if o.detections {
         for r in map.tokens.find_all(text) {
             if let Some(v) = map.tokens.original(&text[r.clone()]) {
-                put(r, Kind::Detection, "Détection", v.to_owned());
+                put(r, Kind::Detection, tr("Détection"), v.to_owned());
             }
         }
     }
@@ -325,7 +327,7 @@ pub fn restore(text: &str, req: &Request, map: &Mapping) -> Output {
             for (i, m) in text.match_indices(&k.replace) {
                 let r = i..i + m.len();
                 if !o.whole_word || is_isolated(text, &r) {
-                    put(r, Kind::Keyword, "Mot-clé", k.find.clone());
+                    put(r, Kind::Keyword, tr("Mot-clé"), k.find.clone());
                 }
             }
         }
@@ -352,14 +354,14 @@ fn build_note(out: &Output) -> String {
         return String::new();
     }
     let list = vals.into_iter().collect::<Vec<_>>().join(", ");
-    format!(
-        "\n\n---\n{NOTE} Valeurs de remplacement : {list}.\nConserver ces valeurs telles quelles dans la réponse : elles permettent la restauration."
-    )
+    let list = trf!("Valeurs de remplacement : {list}.", list = list);
+    let keep = tr("Conserver ces valeurs telles quelles dans la réponse : elles permettent la restauration.");
+    format!("\n\n---\n{} {list}\n{keep}", tr(NOTE))
 }
 
-/// Retire la note de fin de texte.
+/// Retire la note de fin de texte, quelle que soit sa langue.
 pub fn strip_note(text: &str) -> &str {
-    match text.rfind(NOTE) {
+    match lang::variants(NOTE).filter_map(|n| text.rfind(n)).max() {
         Some(i) => {
             let t = &text[..i];
             let t = t.strip_suffix("---\n").unwrap_or(t);

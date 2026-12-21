@@ -1,6 +1,7 @@
 //! Détecteurs intégrés et personnalisés. Dans un motif, le premier groupe nommé présent
 //! (v, v2…) désigne la partie à remplacer ; sans groupe, toute la correspondance.
 use super::validate::Check;
+use crate::lang::tr;
 use fancy_regex::{Captures, Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -20,6 +21,11 @@ pub struct Detector {
 }
 
 impl Detector {
+    /// Nom affiché : traduit pour un détecteur intégré, tel que saisi sinon.
+    pub fn label(&self) -> &str {
+        if self.builtin { tr(&self.name) } else { &self.name }
+    }
+
     pub fn token_or_default(&self) -> String {
         if self.token.trim().is_empty() { self.name.to_uppercase().replace(' ', "_") } else { self.token.clone() }
     }
