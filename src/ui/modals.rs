@@ -25,6 +25,7 @@ pub enum Modal {
     Name { kind: Naming, text: String },
     DeleteWorkspace,
     ForgetMapping,
+    ExportLists,
     Detector { index: Option<usize>, name: String, pattern: String, token: String, sample: String, builtin: bool },
 }
 
@@ -269,6 +270,22 @@ impl App {
                     w.mapping.clear();
                     w.from_left = true; // restaurer sans correspondances effacerait l'original
                     self.changed();
+                }
+                if ok || cancel {
+                    return Next::Close;
+                }
+            }
+            Modal::ExportLists => {
+                let name = shown_name(&self.workspaces[self.active]).to_owned();
+                title(ui, &trf!("Exporter les listes de « {name} »", name = name));
+                let warning = tr("Le fichier n'est pas chiffré : toute personne qui l'ouvre lira les mots-clés et les motifs.");
+                ui.label(RichText::new(warning).color(t.warn));
+                ui.label(tr("Le supprimer après usage."));
+                let (ok, cancel) = buttons(ui, t, tr("Exporter en clair…"), true, tr("Annuler"));
+                if ok {
+                    if let Some(p) = rfd::FileDialog::new().add_filter("JSON", &["json"]).set_file_name(tr("listes.json")).save_file() {
+                        self.export_lists(&p);
+                    }
                 }
                 if ok || cancel {
                     return Next::Close;

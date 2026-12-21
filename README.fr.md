@@ -23,6 +23,7 @@ L'exécutable n'est pas signé : Windows SmartScreen peut afficher un avertissem
 - **Comparaison** : deux textes côte à côte, blocs reliés, mots changés surlignés, recopie d'un bloc d'un côté à l'autre.
 - **Édition à plusieurs curseurs** : bouton du milieu + glisser, ou `Alt` + clic.
 - **Espaces de travail** séparés, par client ou par projet.
+- **Listes partageables** : exporter les mots-clés et motifs personnalisés d'un espace dans un fichier JSON, les importer ailleurs (fusion sans doublon). Ce fichier **n'est pas chiffré**.
 - **Interface en français et en anglais**, extensible par un simple fichier.
 
 ![Mode Comparaison](docs/fr/comparaison.png)

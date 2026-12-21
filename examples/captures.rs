@@ -9,7 +9,7 @@ const A: &str = "[service]\nlisten = 0.0.0.0:8080\nworkers = 4\nlegacy_mode = tr
 const B: &str = "[service]\nlisten = 0.0.0.0:8443\nworkers = 4\n\n[log]\nlevel = info\nformat = json\nrotate = daily\nkeep = 14\n";
 
 type Step = (&'static str, fn(&mut App));
-const STEPS: [Step; 9] = [
+const STEPS: [Step; 10] = [
     ("1-ilots-sombre", |a| {
         a.settings_mut().tone = Tone::Sombre;
         a.settings_mut().language = std::env::args().nth(2).unwrap_or_default();
@@ -41,7 +41,9 @@ const STEPS: [Step; 9] = [
         a.open_search("");
         a.open_settings();
     }),
-    ("9-coffre", |a| {
+    ("9-export", |a| a.open_export()),
+    ("a-coffre", |a| {
+        a.open_settings();
         a.set_pin("", "123456").unwrap();
         a.age(std::time::Duration::from_secs(1200));
     }),

@@ -307,6 +307,23 @@ fn search_counts_steps_and_closes_in_both_modes() {
     assert_eq!(b.app.search_status(), Some((0, 0)));
 }
 
+#[test]
+fn lists_move_to_another_workspace_through_a_file() {
+    let mut b = Bench::new("lists");
+    let file = std::env::temp_dir().join(format!("caviar-ui-lists-{}.json", std::process::id()));
+    b.app.workspace().keywords.push(caviar::engine::Keyword { find: "zeus".into(), replace: "HOTE".into(), on: true });
+    b.app.open_export();
+    b.settle();
+    b.key(Key::Escape, Modifiers::NONE);
+    b.app.export_lists(&file);
+    b.app.workspace().keywords.clear();
+    b.app.set_text(Side::Left, "ping zeus".into(), None);
+    b.app.import_lists(&file);
+    b.settle();
+    assert_eq!(b.app.workspace().right, "ping HOTE");
+    std::fs::remove_file(file).unwrap();
+}
+
 /// Temps par image avec 1 Mo de texte : `cargo test --release -- --ignored --nocapture`
 #[test]
 #[ignore]

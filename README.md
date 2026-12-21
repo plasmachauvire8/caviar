@@ -23,6 +23,7 @@ The executable is not signed, so Windows SmartScreen may show a warning. Each re
 - **Compare**: two texts side by side, linked blocks, changed words highlighted, copy a block from one side to the other.
 - **Multiple cursors**: middle button + drag, or `Alt` + click.
 - **Separate workspaces**, per client or per project.
+- **Share your lists**: export the keywords and custom patterns of a workspace to a JSON file, import them elsewhere (merged without duplicates). That file is **not encrypted**.
 - **English and French interface**, extensible with a single file.
 
 ![Compare mode](docs/compare.png)

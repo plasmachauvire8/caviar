@@ -203,6 +203,38 @@ impl App {
     pub fn open_settings(&mut self) {
         self.modal = Some(Modal::Settings);
     }
+    pub fn open_export(&mut self) {
+        self.modal = Some(Modal::ExportLists);
+    }
+
+    /// Écrit les listes de l'espace courant, en clair.
+    pub fn export_lists(&mut self, path: &Path) {
+        match std::fs::write(path, crate::lists::export(&self.workspaces[self.active])) {
+            Ok(()) => self.notify(trf!("Listes exportées en clair : {path}", path = path.display()), false),
+            Err(e) => self.notify(trf!("Enregistrement impossible : {e}", e = e), true),
+        }
+    }
+
+    /// Fusionne un fichier de listes dans l'espace courant ; rien ne change s'il est refusé.
+    pub fn import_lists(&mut self, path: &Path) {
+        let read = std::fs::metadata(path).and_then(|m| {
+            if m.len() > crate::lists::SIZE_LIMIT {
+                return Err(std::io::Error::other(tr("fichier trop gros")));
+            }
+            std::fs::read(path)
+        });
+        let done = read.map_err(|e| e.to_string()).and_then(|b| crate::lists::import(&decode(&b), self.ws()));
+        match done {
+            Ok((words, patterns)) => {
+                let words = count(words, "mot-clé", "mots-clés");
+                let patterns = count(patterns, "motif", "motifs");
+                self.changed();
+                self.notify(trf!("Listes importées : {words} et {patterns} en plus", words = words, patterns = patterns), false);
+            }
+            Err(e) => self.notify(trf!("Importation impossible : {e}", e = e), true),
+        }
+    }
+
     pub fn set_comparison(&mut self, left: &str, right: &str) {
         self.compare.texts = [left.into(), right.into()];
         self.compare.job.touch();
@@ -714,6 +746,16 @@ impl App {
             if ui.button(tr("Renommer…")).clicked() {
                 self.modal = Some(Modal::name(modals::Naming::Rename, &current));
             }
+            ui.separator();
+            if ui.button(tr("Exporter les listes…")).clicked() {
+                self.open_export();
+            }
+            if ui.button(tr("Importer des listes…")).clicked() {
+                if let Some(p) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file() {
+                    self.import_lists(&p);
+                }
+            }
+            ui.separator();
             if self.workspaces.len() > 1 && ui.button(RichText::new(tr("Supprimer…")).color(t.warn)).clicked() {
                 self.modal = Some(Modal::DeleteWorkspace);
             }
