@@ -1,7 +1,10 @@
 [package]
 name = "caviar"
-version = "0.2.3"
+version = "0.3.0"
 edition = "2021"
+authors = ["Romain Chauviré"]
+license = "MIT"
+repository = "https://github.com/plasmachauvire8/caviar"
 description = "Anonymisation réversible et comparaison de textes, hors ligne"
 
 [lib]

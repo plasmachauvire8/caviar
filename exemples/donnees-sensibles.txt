@@ -1,0 +1,8 @@
+Contrat CTR-48213 du projet-atlas pour acme
+Contact : marie.durand@acme.fr, +33 6 12 34 56 78
+IBAN : FR14 2004 1010 0505 0001 3M02 606
+Carte de test : 4111 1111 1111 1111
+Poste : 00:1A:2B:3C:4D:5E, IPv6 fe80::1a2b:3c4d
+Dossier : C:\Users\mdurand\Documents
+password=ExempleSansValeur123
+Portail : https://intranet.acme.local/connexion

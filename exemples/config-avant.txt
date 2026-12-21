@@ -1,0 +1,9 @@
+[service]
+listen = 0.0.0.0:8080
+workers = 4
+legacy_mode = true
+legacy_port = 7001
+
+[log]
+level = debug
+format = json

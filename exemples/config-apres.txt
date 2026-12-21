@@ -1,0 +1,9 @@
+[service]
+listen = 0.0.0.0:8443
+workers = 4
+
+[log]
+level = info
+format = json
+rotate = daily
+keep = 14

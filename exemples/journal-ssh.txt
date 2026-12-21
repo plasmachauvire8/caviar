@@ -1,0 +1,5 @@
+Dec 21 10:02:11 srv-prod sshd[812]: Accepted publickey for jdupont from 192.168.1.10 port 51122
+Dec 21 10:02:14 srv-prod sshd[815]: Failed password for invalid user mlefevre from 203.0.113.7 port 40112
+Dec 21 10:02:15 fw01 conn 192.168.1.10.443 > 10.0.0.1.53: tunnel acme up
+Dec 21 10:02:19 srv-prod app: mail to jean.martin@acme.fr queued by zeus
+Dec 21 10:02:23 fw01 conn closed after 8 s, node box42x

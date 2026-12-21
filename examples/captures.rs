@@ -4,7 +4,7 @@ use caviar::model::{Store, Tone};
 use caviar::ui::{App, Mode, Panel, Tool};
 use eframe::egui;
 
-const LOG: &str = "Dec 21 10:02:11 srv-prod sshd[812]: Accepted publickey for jdupont from 192.168.1.10 port 51122\nDec 21 10:02:14 srv-prod kernel: DROP IN=eth0 SRC=81.13.200.7 DST=192.168.1.20 PROTO=UDP\nDec 21 10:02:15 fw01 conn 192.168.1.10.443 > 10.0.0.1.53: acme tunnel up\nDec 21 10:02:16 srv-prod app: user=jdupont peer=81.13.200.7:8443 status=200\nDec 21 10:02:19 srv-prod app: mail to jean@acme.fr queued by zeus\nDec 21 10:02:23 fw01 conn closed after 8 s, node box42x\n";
+const LOG: &str = "Dec 21 10:02:11 srv-prod sshd[812]: Accepted publickey for jdupont from 192.168.1.10 port 51122\nDec 21 10:02:14 srv-prod kernel: DROP IN=eth0 SRC=203.0.113.7 DST=192.168.1.20 PROTO=UDP\nDec 21 10:02:15 fw01 conn 192.168.1.10.443 > 10.0.0.1.53: acme tunnel up\nDec 21 10:02:16 srv-prod app: user=jdupont peer=203.0.113.7:8443 status=200\nDec 21 10:02:19 srv-prod app: mail to jean@acme.fr queued by zeus\nDec 21 10:02:23 fw01 conn closed after 8 s, node box42x\n";
 const A: &str = "[service]\nlisten = 0.0.0.0:8080\nworkers = 4\nlegacy_mode = true\nlegacy_port = 7001\n\n[log]\nlevel = debug\nformat = json\n";
 const B: &str = "[service]\nlisten = 0.0.0.0:8443\nworkers = 4\n\n[log]\nlevel = info\nformat = json\nrotate = daily\nkeep = 14\n";
 

@@ -1,3 +1,9 @@
 /target
 /dist
-/caviar.json
+
+# Configurations et coffres personnels : jamais dans le dépôt, où qu'ils soient.
+caviar.json
+caviar.*.json
+caviar.tmp
+caviar.lock
+*.lnk
