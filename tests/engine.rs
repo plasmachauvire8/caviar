@@ -1,0 +1,253 @@
+use caviar::diff::{compare, Change, Ignore};
+use caviar::engine::{self, detectors, Keyword, Kind, Mapping, Options, Output, Request};
+use caviar::model::{Protection, Settings, Store, Workspace};
+use std::collections::HashSet;
+
+struct Fix {
+    kw: Vec<Keyword>,
+    det: Vec<detectors::Detector>,
+    ex: HashSet<String>,
+    opt: Options,
+    map: Mapping,
+}
+macro_rules! req {
+    ($f:expr) => {
+        Request { keywords: &$f.kw, detectors: &$f.det, exclusions: &$f.ex, options: &$f.opt }
+    };
+}
+impl Fix {
+    fn new() -> Self {
+        Self {
+            kw: vec![],
+            det: detectors::builtin(),
+            ex: HashSet::from(["localhost".into()]),
+            opt: Options::default(),
+            map: Mapping::default(),
+        }
+    }
+    fn kw(mut self, a: &str, b: &str) -> Self {
+        self.kw.push(Keyword { find: a.into(), replace: b.into(), on: true });
+        self
+    }
+    fn go(&mut self, t: &str) -> Output {
+        engine::anonymize(t, &req!(self), &mut self.map)
+    }
+    fn back(&self, t: &str) -> String {
+        engine::restore(t, &req!(self), &self.map).text
+    }
+    fn left(&mut self, t: &str) -> Vec<String> {
+        let o = self.go(t);
+        engine::leftovers(&o, &req!(self), &self.map).into_iter().map(|s| s.value).collect()
+    }
+}
+
+const LOG: &str = "Dec 21 10:02:11 srv-prod sshd[812]: Accepted publickey for jdupont from 192.168.1.10 port 51122\n\
+Dec 21 10:02:14 srv-prod kernel: DROP SRC=8.8.8.8 DST=192.168.1.20 PROTO=UDP\n\
+Dec 21 10:02:15 fw01 conn 192.168.1.10.443 > 10.0.0.1.53: acme tunnel up\n\
+Dec 21 10:02:16 srv-prod app: user=jdupont mail jean@acme.fr peer=8.8.8.8:8443 é€ C:\\Users\\jdupont\\x\n";
+
+#[test]
+fn round_trip_and_no_leak() {
+    let mut f = Fix::new().kw("acme", "CLIENT_01").kw("srv-prod", "HOST1");
+    let o = f.go(LOG);
+    for secret in ["acme", "srv-prod", "jdupont", "8.8.8.8", "192.168.1.", "10.0.0.1", "jean", "fw01"] {
+        assert!(!o.text.contains(secret), "{secret} reste dans\n{}", o.text);
+    }
+    assert!(o.text.contains(".443 >"), "port conservé");
+    assert_eq!(f.back(&o.text), LOG);
+    for s in &o.spans {
+        assert!(LOG.is_char_boundary(s.src.start) && o.text.is_char_boundary(s.dst.end));
+    }
+    assert_eq!(f.go(LOG).text, o.text, "remplacements stables");
+}
+
+#[test]
+fn anonymizing_twice_keeps_tokens() {
+    let mut f = Fix::new().kw("acme", "CLIENT_01");
+    f.opt.ip = false; // une IP remplacée est une IP comme une autre
+    let o = f.go("user=marie on srv-db01 mail a@b.fr https://x.fr/a mac 00:1a:2b:3c:4d:5e acme fe80::1234:1");
+    assert_eq!(f.go(&o.text).text, o.text);
+}
+
+#[test]
+fn ip_rules() {
+    let mut f = Fix::new();
+    let o = f.go("a 192.168.1.5 b 192.168.1.9 c 9.9.9.9 d 127.0.0.1 e 255.255.255.255 f 1.2.3.4.5.6 g v1.2.3.4 h 300.1.1.1");
+    let w: Vec<&str> = o.text.split(' ').collect();
+    assert!(w[1].starts_with("192.168.") && w[1].ends_with(".5") && w[1] != "192.168.1.5");
+    assert_eq!(w[1].rsplit_once('.').unwrap().0, w[3].rsplit_once('.').unwrap().0, "même réseau");
+    assert_ne!(w[5], "9.9.9.9");
+    assert_eq!(&w[7..], ["127.0.0.1", "e", "255.255.255.255", "f", "1.2.3.4.5.6", "g", "v1.2.3.4", "h", "300.1.1.1"]);
+    f.opt.ip_private = false;
+    assert_eq!(f.go("10.1.1.1").text, "10.1.1.1");
+}
+
+/// 192.168.0.0/16 n'a que 256 réseaux : au-delà, aucun doublon ne doit apparaître.
+#[test]
+fn ip_range_exhaustion_stays_reversible() {
+    let mut f = Fix::new();
+    let t: String = (0..256).map(|i| format!("192.168.{i}.7\n")).collect();
+    let o = f.go(&t);
+    assert_eq!(f.back(&o.text), t);
+}
+
+#[test]
+fn larger_detection_absorbs_keyword() {
+    let mut f = Fix::new().kw("acme", "CLIENT");
+    let o = f.go("contact jean.dupont@acme.com fin");
+    assert_eq!(o.text, "contact user01@mail.example fin");
+    assert_eq!(f.back(&o.text), "contact jean.dupont@acme.com fin");
+}
+
+#[test]
+fn every_builtin_detects() {
+    let cases = [
+        ("email", "a.b@c.fr"),
+        ("url", "https://a.b/c?d=1"),
+        ("secret", "password=hunter22"),
+        ("secret", "Authorization: Bearer abcdefgh12345"),
+        ("ipv6", "from fe80::1a2b:3c4d x"),
+        ("mac", "00:1A:2b:3c:4d:5e"),
+        ("mac", "001a.2b3c.4d5e"),
+        ("sid", "S-1-5-21-111-222-333-1001"),
+        ("home", "/home/marie/x"),
+        ("server", "sur srv-db01 ok"),
+        ("server", "2026-12-21T10:00:00Z zeus ok"),
+        ("user", "Failed password for invalid user bob from x"),
+        ("user", "CORP\\marie"),
+        ("domain", "intranet.acme.local"),
+        ("phone", "+33 6 12 34 56 78"),
+        ("phone", "06 12 34 56 78"),
+        ("iban", "FR14 2004 1010 0505 0001 3M02 606"),
+        ("rib", "20041 01005 0500013M026 06"),
+        ("card", "4111 1111 1111 1111"),
+    ];
+    let only = |id: &str| {
+        let mut f = Fix::new();
+        f.det.retain(|d| d.id == id);
+        f.opt.ip = false;
+        f
+    };
+    for (id, text) in cases {
+        let mut f = only(id);
+        let o = f.go(text);
+        assert_eq!(o.count(Kind::Detection), 1, "{id} : {text} -> {}", o.text);
+        assert_eq!(f.back(&o.text), text);
+    }
+    let refused = [
+        ("card", "4111 1111 1111 1112"),
+        ("iban", "FR14 2004 1010 0505 0001 3M02 607"),
+        ("user", "user=root"),
+        ("ipv6", "10:02:11"),
+    ];
+    for (id, text) in refused {
+        assert_eq!(only(id).go(text).text, text);
+    }
+}
+
+#[test]
+fn exclusions_note_strict_suspects() {
+    let mut f = Fix::new();
+    f.ex.insert("srv-ok1".into());
+    assert_eq!(f.go("srv-ok1 up").text, "srv-ok1 up");
+    let t = "peer zeus asked box42x now";
+    assert_eq!(f.left(t).len(), 2);
+    f.opt.strict = true;
+    f.opt.note = true;
+    let o = f.go(t);
+    assert!(o.text.starts_with("peer NOM_01 asked NOM_02 now\n\n---\nNOTE"), "{}", o.text);
+    assert_eq!(f.back(&o.text), t);
+    assert!(f.left(t).is_empty());
+}
+
+#[test]
+fn keyword_replacements_longest_first() {
+    let f = Fix::new().kw("aaa", "C_1").kw("bbb", "C_10");
+    assert_eq!(f.back("C_10 C_1"), "bbb aaa");
+}
+
+#[test]
+fn diff_blocks_and_apply() {
+    let (a, b) = ("un\ndeux\ntrois\nquatre\n", "un\nDEUX\nquatre\ncinq");
+    let d = compare(a, b, Ignore::default());
+    assert_eq!(d.blocks.len(), 2);
+    assert_eq!((d.blocks[0].change, d.blocks[0].left.clone(), d.blocks[0].right.clone()), (Change::Modified, 1..3, 1..2));
+    assert_eq!(d.blocks[1].change, Change::Added);
+    assert_eq!(d.project(3.0, true), 2.0);
+    // Tout recopier dans un sens rend les textes identiques, à la fin de ligne près.
+    for to_right in [true, false] {
+        let (mut l, mut r) = (a.to_string(), b.to_string());
+        for _ in 0..2 {
+            let t = compare(&l, &r, Ignore::default()).apply(0, to_right, &l, &r);
+            if to_right { r = t } else { l = t }
+        }
+        assert_eq!(l.trim_end(), r.trim_end());
+    }
+    assert!(compare("A b\n", "ab", Ignore { spaces: true, case: true, times: false }).blocks.is_empty());
+    let ig = Ignore { times: true, ..Default::default() };
+    assert!(compare("Dec 21 10:02:11 x", "Dec 22 11:00:00 x", ig).blocks.is_empty());
+}
+
+#[test]
+fn vault_never_writes_clear_secrets() {
+    let dir = std::env::temp_dir().join(format!("caviar-test-{}", std::process::id()));
+    let path = dir.join("caviar.json");
+    let mut l = Store::load_from(path.clone());
+    assert_eq!(l.store.protection(&l.settings, &l.workspaces), Protection::NotNeeded);
+    let mut w = Workspace::new("Client Z");
+    w.keywords.push(Keyword { find: "motsecret".into(), replace: "X".into(), on: true });
+    let ws = vec![w];
+    let mut st = Settings::default();
+    st.exclusions.push("exclusecret".into());
+    assert_eq!(l.store.protection(&l.settings, &ws), Protection::NeedsPin);
+    let clean = || {
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("motsecret") && !raw.contains("Client Z") && !raw.contains("exclusecret"));
+    };
+    l.store.save(&st, &ws, 0).unwrap();
+    clean();
+    l.store.set_pin("1234").unwrap();
+    l.store.save(&st, &ws, 0).unwrap();
+    clean();
+
+    let mut l = Store::load_from(path.clone());
+    assert!(l.store.is_locked());
+    assert!(l.store.unlock("0000", &mut l.settings).is_err());
+    // Fermé : enregistrer ne doit pas perdre le coffre.
+    l.store.save(&l.settings, &l.workspaces, 0).unwrap();
+    let mut l = Store::load_from(path.clone());
+    let (ws, _) = l.store.unlock("1234", &mut l.settings).unwrap();
+    assert_eq!((ws[0].name.as_str(), ws[0].keywords[0].find.as_str()), ("Client Z", "motsecret"));
+    assert!(l.settings.exclusions.contains(&"exclusecret".into()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `cargo test --release -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn speed() {
+    let big = LOG.repeat(3000);
+    let mut f = Fix::new().kw("acme", "CLIENT_01");
+    let t = std::time::Instant::now();
+    let o = f.go(&big);
+    println!("{} Ko, {} remplacements : {:?}", big.len() / 1024, o.spans.len(), t.elapsed());
+    let t = std::time::Instant::now();
+    f.left(&big);
+    println!("avec restes : {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    let d = compare(&big, &o.text, Ignore::default());
+    println!("comparaison, {} blocs : {:?}", d.blocks.len(), t.elapsed());
+}
+
+/// Coût de chaque détecteur sur 1 Mo.
+#[test]
+#[ignore]
+fn speed_by_detector() {
+    let big = LOG.repeat(3000);
+    for d in detectors::builtin() {
+        let rx = detectors::compile(&d.pattern).unwrap();
+        let t = std::time::Instant::now();
+        let n = rx.captures_iter(&big).flatten().count();
+        println!("Ko {} : {n} en {:?}", d.id, t.elapsed());
+    }
+}

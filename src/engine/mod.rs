@@ -1,0 +1,392 @@
+//! Moteur : toutes les détections travaillent sur le texte d'origine et produisent des
+//! intervalles. Un seul passage de réécriture suit, ce qui donne des positions exactes
+//! des deux côtés (surlignage, survol lié).
+pub mod detectors;
+pub mod ip;
+pub mod suspects;
+pub mod tokens;
+pub mod validate;
+
+use detectors::Detector;
+use fancy_regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
+use std::sync::LazyLock;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+pub enum Kind {
+    Ip,
+    Keyword,
+    Detection,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Keyword {
+    pub find: String,
+    pub replace: String,
+    pub on: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Options {
+    pub ip: bool,
+    pub ip_private: bool,
+    pub ip_public: bool,
+    pub ip_special: bool,
+    pub ip_keep_host: bool,
+    pub keywords: bool,
+    pub ignore_case: bool,
+    pub whole_word: bool,
+    pub detections: bool,
+    pub strict: bool,
+    pub note: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            ip: true,
+            ip_private: true,
+            ip_public: true,
+            ip_special: false,
+            ip_keep_host: true,
+            keywords: true,
+            ignore_case: true,
+            whole_word: false,
+            detections: true,
+            strict: false,
+            note: false,
+        }
+    }
+}
+
+/// Correspondances accumulées : la même valeur garde toujours le même remplaçant.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mapping {
+    pub ips: ip::IpMap,
+    pub tokens: tokens::TokenMap,
+}
+
+impl Mapping {
+    pub fn is_empty(&self) -> bool {
+        self.ips.is_empty() && self.tokens.is_empty()
+    }
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Un remplacement. `src` et `dst` sont des positions en octets.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    pub src: Range<usize>,
+    pub dst: Range<usize>,
+    pub kind: Kind,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Output {
+    pub text: String,
+    pub spans: Vec<Span>,
+}
+
+impl Output {
+    pub fn count(&self, kind: Kind) -> usize {
+        self.spans.iter().filter(|s| s.kind == kind).count()
+    }
+}
+
+/// Remplacement prévu, avant réécriture.
+struct Pending {
+    range: Range<usize>,
+    kind: Kind,
+    label: String,
+    action: Action,
+}
+
+enum Action {
+    Text(String),
+    /// Jeton attribué à la réécriture, pour numéroter dans l'ordre de lecture.
+    Token(String),
+}
+
+/// Intervalles disjoints, indexés par leur début.
+#[derive(Default)]
+struct Plan(BTreeMap<usize, Pending>);
+
+impl Plan {
+    fn overlapping(&self, r: &Range<usize>) -> Vec<usize> {
+        let before = self.0.range(..r.end).rev();
+        before.take_while(|(_, p)| p.range.end > r.start).map(|(k, _)| *k).collect()
+    }
+
+    fn is_free(&self, r: &Range<usize>) -> bool {
+        self.overlapping(r).is_empty()
+    }
+
+    /// Ajoute une détection. Contenue dans une autre : ignorée. Sinon elle absorbe ce
+    /// qu'elle chevauche, pour ne jamais laisser un morceau de valeur en clair.
+    fn add(&mut self, mut p: Pending) {
+        let hits = self.overlapping(&p.range);
+        let inside = |k: &usize| {
+            let q = &self.0[k].range;
+            q.start <= p.range.start && q.end >= p.range.end
+        };
+        if hits.iter().any(inside) {
+            return;
+        }
+        for k in hits {
+            let q = self.0.remove(&k).unwrap();
+            p.range = p.range.start.min(q.range.start)..p.range.end.max(q.range.end);
+        }
+        self.0.insert(p.range.start, p);
+    }
+}
+
+pub struct Request<'a> {
+    pub keywords: &'a [Keyword],
+    pub detectors: &'a [Detector],
+    /// Valeurs à ne jamais remplacer, en minuscules.
+    pub exclusions: &'a HashSet<String>,
+    pub options: &'a Options,
+}
+
+static VERSION_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(?:\bv|\bversion|\bver|\brelease|\brel|\brev|\bbuild|\bfirmware|\bkb|\bpatch|\bupdate|\bsp|\bfile ?version|\bproduct ?version)\s*[:=#]?\s*$",
+    )
+    .unwrap()
+});
+
+/// Fin du texte précédant `pos`, limitée à `n` octets environ.
+fn tail(text: &str, pos: usize, n: usize) -> &str {
+    let mut s = pos.saturating_sub(n);
+    while !text.is_char_boundary(s) {
+        s += 1;
+    }
+    &text[s..pos]
+}
+
+pub(crate) fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn keyword_regex(k: &Keyword, o: &Options) -> Option<Regex> {
+    let mut p = fancy_regex::escape(&k.find).into_owned();
+    if o.whole_word {
+        p = format!(r"(?<!\w){p}(?!\w)");
+    }
+    if o.ignore_case {
+        p = format!("(?i){p}");
+    }
+    Regex::new(&p).ok()
+}
+
+pub fn anonymize(text: &str, req: &Request, map: &mut Mapping) -> Output {
+    let o = req.options;
+    let mut plan = Plan::default();
+    let active = || req.keywords.iter().filter(|k| o.keywords && k.on && !k.find.is_empty());
+    // Valeurs déjà anonymisées : un texte repassé dans l'outil reste stable.
+    let done: HashSet<&str> = active().map(|k| k.replace.as_str()).filter(|r| !r.is_empty()).collect();
+
+    for k in active() {
+        let Some(rx) = keyword_regex(k, o) else { continue };
+        for m in rx.find_iter(text).flatten() {
+            if plan.is_free(&m.range()) {
+                plan.add(Pending {
+                    range: m.range(),
+                    kind: Kind::Keyword,
+                    label: "Mot-clé".into(),
+                    action: Action::Text(k.replace.clone()),
+                });
+            }
+        }
+    }
+
+    let known = map.tokens.find_all(text);
+    if o.detections {
+        for d in req.detectors.iter().filter(|d| d.on) {
+            let Ok(rx) = detectors::compile(&d.pattern) else { continue };
+            for caps in rx.captures_iter(text).flatten() {
+                let r = detectors::value_range(&rx, &caps);
+                let val = &text[r.clone()];
+                if val.is_empty()
+                    || done.contains(val)
+                    || req.exclusions.contains(&val.to_lowercase())
+                    || tokens::overlaps(&known, &r)
+                    || !d.check.accepts(val)
+                {
+                    continue;
+                }
+                plan.add(Pending {
+                    range: r,
+                    kind: Kind::Detection,
+                    label: d.name.clone(),
+                    action: Action::Token(d.token_or_default()),
+                });
+            }
+        }
+    }
+
+    if o.ip {
+        for r in ip::find_all(text) {
+            let addr = &text[r.clone()];
+            if req.exclusions.contains(addr)
+                || tokens::overlaps(&known, &r)
+                || VERSION_BEFORE.is_match(tail(text, r.start, 24)).unwrap_or(false)
+            {
+                continue;
+            }
+            if let Some(new) = map.ips.map(addr, o) {
+                plan.add(Pending { range: r, kind: Kind::Ip, label: "IP".into(), action: Action::Text(new) });
+            }
+        }
+    }
+
+    if o.strict && o.detections {
+        let taken: Vec<_> = plan.0.values().map(|p| p.range.clone()).chain(known.iter().cloned()).collect();
+        for r in suspects::ranges(text, &taken, &skip_set(req)) {
+            plan.add(Pending {
+                range: r,
+                kind: Kind::Detection,
+                label: "Mode strict".into(),
+                action: Action::Token("NOM_{n}".into()),
+            });
+        }
+    }
+
+    let mut out = rewrite(text, plan, |tpl, val| map.tokens.assign(tpl, val));
+    if o.note {
+        out.text.push_str(&build_note(&out));
+    }
+    out
+}
+
+/// Passage unique de réécriture ; `token` attribue un jeton à une valeur.
+fn rewrite(text: &str, plan: Plan, mut token: impl FnMut(&str, &str) -> String) -> Output {
+    let mut out = Output { text: String::with_capacity(text.len() + 64), spans: Vec::with_capacity(plan.0.len()) };
+    let mut pos = 0;
+    for p in plan.0.into_values() {
+        let val = &text[p.range.clone()];
+        let new = match p.action {
+            Action::Text(t) => t,
+            Action::Token(tpl) => token(&tpl, val),
+        };
+        out.text.push_str(&text[pos..p.range.start]);
+        let start = out.text.len();
+        out.text.push_str(&new);
+        pos = p.range.end;
+        if new != val {
+            out.spans.push(Span { src: p.range, dst: start..out.text.len(), kind: p.kind, label: p.label });
+        }
+    }
+    out.text.push_str(&text[pos..]);
+    out
+}
+
+fn skip_set(req: &Request) -> HashSet<String> {
+    let kw = req.keywords.iter().filter(|k| k.on).map(|k| k.replace.to_lowercase());
+    req.exclusions.iter().cloned().chain(kw).collect()
+}
+
+/// Éléments restés en clair dans le texte de sortie et qui ressemblent à des noms.
+pub fn leftovers(out: &Output, req: &Request, map: &Mapping) -> Vec<suspects::Suspect> {
+    let body = strip_note(&out.text);
+    let taken: Vec<_> = out.spans.iter().map(|s| s.dst.clone()).chain(map.tokens.find_all(body)).collect();
+    suspects::find(body, &taken, &skip_set(req))
+}
+
+pub fn restore(text: &str, req: &Request, map: &Mapping) -> Output {
+    let o = req.options;
+    let text = strip_note(text);
+    let mut plan = Plan::default();
+    let mut put = |range: Range<usize>, kind, label: &str, new: String| {
+        if plan.is_free(&range) {
+            plan.add(Pending { range, kind, label: label.into(), action: Action::Text(new) });
+        }
+    };
+    // Les jetons d'abord : un remplaçant de mot-clé peut être contenu dans l'un d'eux.
+    if o.detections {
+        for r in map.tokens.find_all(text) {
+            if let Some(v) = map.tokens.original(&text[r.clone()]) {
+                put(r, Kind::Detection, "Détection", v.to_owned());
+            }
+        }
+    }
+    if o.keywords {
+        let mut kws: Vec<&Keyword> = req.keywords.iter().filter(|k| k.on && !k.replace.is_empty()).collect();
+        // Le plus long d'abord : CLIENT_10 avant CLIENT_1.
+        kws.sort_by_key(|k| std::cmp::Reverse(k.replace.len()));
+        for k in kws {
+            for (i, m) in text.match_indices(&k.replace) {
+                let r = i..i + m.len();
+                if !o.whole_word || is_isolated(text, &r) {
+                    put(r, Kind::Keyword, "Mot-clé", k.find.clone());
+                }
+            }
+        }
+    }
+    if o.ip {
+        for r in ip::find_all(text) {
+            if let Some(orig) = map.ips.original(&text[r.clone()]) {
+                put(r, Kind::Ip, "IP", orig);
+            }
+        }
+    }
+    rewrite(text, plan, |_, v| v.to_owned())
+}
+
+fn is_isolated(text: &str, r: &Range<usize>) -> bool {
+    !text[..r.start].chars().next_back().is_some_and(is_word) && !text[r.end..].chars().next().is_some_and(is_word)
+}
+
+const NOTE: &str = "NOTE : ce texte est passé par un outil d'anonymisation.";
+
+fn build_note(out: &Output) -> String {
+    let vals: BTreeSet<&str> = out.spans.iter().map(|s| &out.text[s.dst.clone()]).filter(|v| !v.is_empty()).collect();
+    if vals.is_empty() {
+        return String::new();
+    }
+    let list = vals.into_iter().collect::<Vec<_>>().join(", ");
+    format!(
+        "\n\n---\n{NOTE} Valeurs de remplacement : {list}.\nConserver ces valeurs telles quelles dans la réponse : elles permettent la restauration."
+    )
+}
+
+/// Retire la note de fin de texte.
+pub fn strip_note(text: &str) -> &str {
+    match text.rfind(NOTE) {
+        Some(i) => {
+            let t = &text[..i];
+            let t = t.strip_suffix("---\n").unwrap_or(t);
+            t.strip_suffix("\n\n").unwrap_or(t)
+        }
+        None => text,
+    }
+}
+
+/// Remplacements identiques regroupés.
+pub struct Row {
+    pub kind: Kind,
+    pub label: String,
+    pub before: String,
+    pub after: String,
+    pub count: usize,
+}
+
+pub fn summary(src: &str, out: &Output) -> Vec<Row> {
+    let mut m: HashMap<(Kind, &str, &str, &str), usize> = HashMap::new();
+    for s in &out.spans {
+        *m.entry((s.kind, &s.label, &src[s.src.clone()], &out.text[s.dst.clone()])).or_default() += 1;
+    }
+    let mut v: Vec<Row> = m
+        .into_iter()
+        .map(|((kind, l, a, b), count)| Row { kind, label: l.into(), before: a.into(), after: b.into(), count })
+        .collect();
+    v.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.before.cmp(&b.before)));
+    v
+}

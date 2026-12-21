@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Caviar · maquettes</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+/* ---- palettes ---- */
+body{--ui:"Inter","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--mono:"JetBrains Mono","Cascadia Mono",Consolas,monospace}
+body[data-c=clair]{--back:#e9ebf0;--panel:#f7f8fa;--edit:#fff;--line:#e1e4ea;--txt:#1f2329;--mut:#6c727f;--num:#aeb3c2;--acc:#3574f0;--accbg:#dfe9fd;--hov:#e8eaef;--ip:#0b6e86;--ipbg:#d9f2f8;--kw:#7a3fc9;--kwbg:#efe5fc;--det:#94590a;--detbg:#fcefcf;--add:#d3efd5;--addw:#a5dba9;--mod:#dce8fb;--modw:#b3cef7;--del:#e4e5e8;--delw:#c9cbd1;--warn:#b5480f}
+body[data-c=sombre]{--back:#131416;--panel:#2b2d30;--edit:#1e1f22;--line:#393b40;--txt:#dfe1e5;--mut:#9196a0;--num:#5a5e66;--acc:#548af7;--accbg:#2e436e;--hov:#393b40;--ip:#62c4dd;--ipbg:#173a45;--kw:#c39af0;--kwbg:#3a2b52;--det:#e5b25c;--detbg:#443516;--add:#22392a;--addw:#335f40;--mod:#23344d;--modw:#365880;--del:#36383c;--delw:#50535a;--warn:#ec9560;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;background:#0c0d0f;color:var(--txt);font:13px/1.4 var(--ui)}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+/* ---- barre de présentation, hors produit ---- */
+#bar{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;padding:9px 14px;color:#a5a9b3;font-size:12px}
+#bar .g{display:flex;gap:2px;background:#1d1f23;border-radius:7px;padding:2px}
+#bar button{padding:5px 11px;border-radius:5px;color:#c9ccd3}
+#bar button.on{background:#f0f1f4;color:#15171a}
+#note{flex:1;min-width:260px}
+/* ---- fenêtre ---- */
+#app{flex:1;min-height:0;margin:0 14px 14px;background:var(--back);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;--gap:0px;--rad:0px}
+#top{height:40px;display:flex;align-items:center;gap:10px;padding:0 10px}
+#top .sp,.eh .sp,#st .sp{flex:1}
+.ws{padding:5px 9px;border-radius:6px;font-weight:600}.ws:hover,.ic:hover{background:var(--hov)}
+.seg{display:flex;background:var(--hov);border-radius:7px;padding:2px}
+.seg button{padding:4px 14px;border-radius:5px;color:var(--mut)}
+.seg button.on{background:var(--edit);color:var(--txt);box-shadow:0 1px 2px #0002}
+.ic{width:28px;height:28px;border-radius:6px;color:var(--mut);display:inline-grid;place-items:center;flex:none}
+.ic svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ic.on{background:var(--accbg);color:var(--acc)}
+#body{flex:1;min-height:0;display:flex;gap:var(--gap);padding:0 var(--gap)}
+#rail{width:40px;display:flex;flex-direction:column;align-items:center;gap:5px;padding:6px 0}
+#side{width:250px;background:var(--panel);border-radius:var(--rad);display:flex;flex-direction:column;overflow:hidden}
+#side h3{margin:0;font-size:13px;font-weight:600;padding:10px 12px}
+.row{display:flex;gap:8px;padding:5px 12px;align-items:center;font:12px var(--mono)}.row:hover{background:var(--hov)}
+.row b{font-weight:500;flex:1}.row i{font-style:normal;color:var(--kw)}
+.add{margin:auto 10px 10px;border:1px solid var(--line);border-radius:6px;padding:6px 9px;color:var(--mut);background:var(--edit)}
+#mid{flex:1;min-width:0;display:flex;position:relative}
+.ed{flex:1;min-width:0;background:var(--edit);border-radius:var(--rad);display:flex;flex-direction:column;overflow:hidden}
+.eh{height:34px;display:flex;align-items:center;gap:4px;padding:0 8px 0 14px;color:var(--mut);font-size:12px;border-bottom:1px solid var(--line)}
+.eh strong{color:var(--txt);font-weight:600}
+.cd{flex:1;overflow:auto;padding:8px 0;font:12.5px/21px var(--mono)}
+.l{display:flex;white-space:pre;min-height:21px}.l .n{width:42px;flex:none;text-align:right;padding-right:12px;color:var(--num);user-select:none}
+.t{border-radius:3px}.ip{background:var(--ipbg);color:var(--ip)}.kw{background:var(--kwbg);color:var(--kw)}.det{background:var(--detbg);color:var(--det)}
+.t.h{outline:1.5px solid var(--acc)}
+.l.add{all:unset;display:flex;white-space:pre;min-height:21px;background:var(--add)}.l.mod{background:var(--mod)}.l.del{background:var(--del)}
+.l.add .w{background:var(--addw)}.l.mod .w{background:var(--modw);border-radius:2px}
+#gut{width:46px;flex:none;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}
+#gut svg.links{position:absolute;inset:0;width:100%;height:100%}
+.go{width:30px;height:30px;border-radius:8px;background:var(--acc);color:#fff;display:grid;place-items:center;font-size:15px}
+.go.s{background:var(--panel);color:var(--mut);border:1px solid var(--line)}
+#st{height:28px;display:flex;align-items:center;gap:12px;padding:0 14px;color:var(--mut);font-size:12px}
+.p{padding:1px 7px;border-radius:5px}.wn{color:var(--warn)}
+/* ---- 1 : actuel ---- */
+[data-v=actuel] #app{background:#f7f8fa;font-family:"Segoe UI"}
+[data-v=actuel] #side{width:310px;border-right:1px solid var(--line)}
+[data-v=actuel] .ed{border-right:1px solid var(--line)}
+.tabs{display:flex;border-bottom:1px solid var(--line)}.tabs span{padding:8px 9px;color:var(--mut);font-size:12px}.tabs span:first-child{color:var(--acc);border-bottom:2px solid}
+/* ---- 2 : îlots ---- */
+[data-v=ilots] #app{--gap:6px;--rad:10px}[data-v=ilots] #rail{margin-left:-4px}[data-v=ilots] #rail{width:36px}
+/* ---- 3 : plat ---- */
+[data-v=plat] #app{background:var(--panel)}[data-v=plat] #top,[data-v=plat] #rail{border:0 solid var(--line)}
+[data-v=plat] #top{border-bottom-width:1px}[data-v=plat] #rail{border-right-width:1px}[data-v=plat] #side{border-right:1px solid var(--line)}
+[data-v=plat] #gut{background:var(--panel);border:solid var(--line);border-width:0 1px;width:40px}[data-v=plat] #st{border-top:1px solid var(--line)}
+[data-v=plat] .cd{line-height:18px;font-size:12px}[data-v=plat] .l{min-height:18px}
+/* ---- 4 : zen ---- */
+[data-v=zen] #app{background:var(--edit)}[data-v=zen] .eh{border:0}[data-v=zen] .cd{line-height:24px;font-size:13px}
+[data-v=zen] .l{min-height:24px}[data-v=zen] #side{position:absolute;z-index:3;left:12px;top:44px;bottom:12px;border-radius:10px;border:1px solid var(--line);box-shadow:0 12px 32px #0004}
+[data-v=zen] #mid{padding:0 10px}
+</style></head>
+<body data-v="ilots" data-c="sombre" data-m="anon">
+<div id="bar">
+ <div class="g" id="gv"><button data-v="actuel">1 · Actuel</button><button data-v="ilots">2 · Îlots</button><button data-v="plat">3 · Plat</button><button data-v="zen">4 · Zen</button></div>
+ <div class="g" id="gc"><button data-c="clair">Clair</button><button data-c="sombre">Sombre</button></div>
+ <span id="note"></span>
+</div>
+<div id="app"></div>
+<script>
+const I={tag:'<path d="M2 2h5l7 7-5 5-7-7z"/><circle cx="5" cy="5" r=".6"/>',shield:'<path d="M8 1.5l5.5 2v4c0 3.5-2.4 5.8-5.5 7-3.1-1.2-5.5-3.5-5.5-7v-4z"/>',clock:'<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/>',link:'<path d="M2 5h11l-3-3M14 11H3l3 3"/>',gear:'<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>',paste:'<path d="M5 3H3v11h10V3h-2"/><path d="M5.5 1.5h5v3h-5z"/>',copy:'<path d="M5 5h9v9H5z"/><path d="M11 5V2H2v9h3"/>',x:'<path d="M4 4l8 8M12 4l-8 8"/>',up:'<path d="M4 10l4-4 4 4"/>',down:'<path d="M4 6l4 4 4-4"/>',open:'<path d="M2 13V3h4l2 2h6v8z"/>'};
+const ic=(n,t,c="",a="")=>`<button class="ic ${c}" title="${t}" ${a}><svg viewBox="0 0 16 16">${I[n]}</svg></button>`;
+const T=(k,a,b,i)=>({k,a,b,i});
+const LOG=[["Dec 21 10:02:11 ",T("kw","srv-prod","HOST1",1)," sshd[812]: Accepted publickey for ",T("det","jdupont","USER_01",2)," from ",T("ip","192.168.1.10","192.168.47.10",3)],
+["Dec 21 10:02:14 ",T("kw","srv-prod","HOST1",4)," kernel: DROP SRC=",T("ip","81.13.200.7","62.244.195.7",5)," DST=",T("ip","192.168.1.20","192.168.47.20",6)],
+["Dec 21 10:02:15 ",T("det","fw01","SRV_01",7)," conn ",T("ip","10.0.0.1","10.212.83.1",8)," tunnel ",T("kw","acme","CLIENT_01",9)," up"],
+["Dec 21 10:02:16 ",T("kw","srv-prod","HOST1",10)," app: user=",T("det","jdupont","USER_01",11)," status=200"],
+["Dec 21 10:02:19 ",T("kw","srv-prod","HOST1",12)," app: mail to ",T("det","jean@acme.fr","user01@mail.example",13)," queued"],
+["Dec 21 10:02:23 ",T("det","fw01","SRV_01",14)," conn closed after 8 s"]];
+const w=s=>`<span class="w">${s}</span>`;
+const DL=[["","[service]"],["mod",`listen = 0.0.0.0:${w("8080")}`],["","workers = 4"],["del","legacy_mode = true"],["del","legacy_port = 7001"],["","[log]"],["mod",`level = ${w("debug")}`],["","format = json"]];
+const DR=[["","[service]"],["mod",`listen = 0.0.0.0:${w("8443")}`],["","workers = 4"],["","[log]"],["mod",`level = ${w("info")}`],["","format = json"],["add","rotate = daily"],["add","keep = 14"]];
+const line=(c,s,i)=>`<div class="l ${c}"><span class="n">${i+1}</span><span>${s}</span></div>`;
+const code=r=>LOG.map((l,i)=>line("",l.map(x=>typeof x=="string"?x:`<span class="t ${x.k}" data-i="${x.i}">${r?x.b:x.a}</span>`).join(""),i)).join("");
+const ed=(t,x,b,h)=>`<div class="ed"><div class="eh"><strong>${t}</strong>&nbsp;${x}<span class="sp"></span>${b}</div><div class="cd">${h}</div></div>`;
+let side=false;
+const NOTES={actuel:"Disposition en place : onglets à gauche toujours ouverts (310 px), réglages mêlés aux listes.",ilots:"Recommandée. Rail de 36 px, panneau fermé par défaut, chaque zone est une carte sur un fond plus sombre.",plat:"Dense, sans arrondi ni marge : le plus de lignes à l'écran.",zen:"Aucune navigation visible : Ctrl+K ouvre le panneau par-dessus le texte."};
+function draw(){const b=document.body.dataset,v=b.v,cmp=b.m=="cmp",cur=v=="actuel";
+ if(cur){b.m="anon";b.c="clair"}
+ const m=cmp&&!cur,kw=[["acme","CLIENT_01"],["srv-prod","HOST1"],["projet-atlas","PROJET_A"]].map(k=>`<div class="row"><b>${k[0]}</b><i>${k[1]}</i></div>`).join("");
+ const open=cur||side;
+ const sd=open?`<div id="side">${cur?'<div class="tabs"><span>Mots-clés</span><span>Détections</span><span>Options</span><span>Historique</span></div>':'<h3>Mots-clés</h3>'}${kw}<div class="add">mot = remplacement</div></div>`:"";
+ const seg=`<div class="seg"><button data-m="anon" class="${m?"":"on"}">Anonymisation</button><button data-m="cmp" class="${m?"on":""}">Comparaison</button></div>`;
+ const btn=ic("open","Ouvrir")+ic("paste","Coller")+ic("copy","Copier")+ic("x","Vider");
+ const h=document.body.dataset.v=="plat"?18:document.body.dataset.v=="zen"?24:21,y=n=>42+n*h;
+ const band=(a,b2,c,d,f)=>`<path fill="var(--${f})" d="M0 ${y(a)}C23 ${y(a)} 23 ${y(c)} 46 ${y(c)}V${y(d)}C23 ${y(d)} 23 ${y(b2)} 0 ${y(b2)}Z"/>`;
+ const gut=m?`<div id="gut"><svg class="links" viewBox="0 0 46 900" preserveAspectRatio="xMidYMin slice">${band(1,2,1,2,"mod")+band(3,5,3,3.08,"del")+band(6,7,4,5,"mod")+band(8,8.08,6,8,"add")}</svg></div>`:`<div id="gut"><button class="go" title="Anonymiser">→</button><button class="go s" title="Restaurer">←</button></div>`;
+ document.getElementById("app").innerHTML=`<div id="top">${cur?'<span class="ws">Défaut</span><span class="ws" style="color:var(--mut);font-weight:400">Client A</span><span class="ws">＋</span><span class="sp"></span>':`<button class="ws">Client A ▾</button><span class="sp"></span>${seg}<span class="sp"></span>`}${ic("gear","Réglages")}</div>
+ <div id="body">${cur||v=="zen"?"":`<div id="rail">${ic("tag","Mots-clés",side?"on":"","data-s")+ic("shield","Détections")+ic("link","Correspondances")+ic("clock","Historique")}</div>`}${sd}
+ <div id="mid">${m?ed("Gauche","service.old.conf",btn,DL.map((l,i)=>line(...l,i)).join("")):ed("Original","",btn,code(0))}${gut}${m?ed("Droite","service.conf",btn,DR.map((l,i)=>line(...l,i)).join("")):ed("Anonymisé","",btn,code(1))}</div></div>
+ <div id="st">${m?`<span>4 différences</span>${ic("up","Précédente (Maj+F7)")+ic("down","Suivante (F7)")}<span>Ignorer : espaces · casse · horodatages</span>`:`<span style="color:var(--txt)">14 remplacements</span><span class="p ip">4 IP</span><span class="p kw">5 mots-clés</span><span class="p det">5 détections</span><span class="wn">2 à vérifier</span>`}<span class="sp"></span><span>${v=="zen"?"Ctrl+K · panneaux":"Coffre verrouillé par PIN"}</span></div>`;
+ for(const[g,k]of[["gv","v"],["gc","c"]])document.querySelectorAll(`#${g} button`).forEach(x=>x.classList.toggle("on",x.dataset[k]==b[k]));
+ document.getElementById("note").textContent=NOTES[v];}
+document.addEventListener("click",e=>{const x=e.target.closest("button");if(!x)return;const d=x.dataset,b=document.body.dataset;
+ if(d.v)b.v=d.v;else if(d.c)b.c=d.c;else if(d.m)b.m=d.m;else if("s"in d)side=!side;else return;draw()});
+document.addEventListener("keydown",e=>{if(e.ctrlKey&&e.key=="k"){e.preventDefault();side=!side;draw()}});
+document.addEventListener("mouseover",e=>{const t=e.target.closest(".t");document.querySelectorAll(".t.h").forEach(x=>x.classList.remove("h"));if(t)document.querySelectorAll(`.t[data-i="${t.dataset.i}"]`).forEach(x=>x.classList.add("h"))});
+draw();
+</script></body></html>
