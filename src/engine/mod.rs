@@ -318,8 +318,12 @@ pub fn leftovers(out: &Output, req: &Request, map: &Mapping) -> Vec<suspects::Su
 }
 
 pub fn restore(text: &str, req: &Request, map: &Mapping) -> Output {
+    restore_exact(strip_note(text), req, map)
+}
+
+/// Restaure sans chercher de note de fin : pour un texte qui n'en a pas reçu.
+pub fn restore_exact(text: &str, req: &Request, map: &Mapping) -> Output {
     let o = req.options;
-    let text = strip_note(text);
     let mut plan = Plan::default();
     let mut put = |range: Range<usize>, kind, label: &str, new: String| {
         if plan.is_free(&range) {

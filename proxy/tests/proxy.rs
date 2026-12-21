@@ -1,0 +1,194 @@
+//! De bout en bout, avec un faux fournisseur sur cette machine.
+use caviar::engine::{detectors, Keyword, Options};
+use caviar_proxy::{body::Rules, check_upstream, serve, Proxy};
+use serde_json::{json, Value};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
+
+/// Ce que le fournisseur a reçu.
+struct Seen {
+    url: String,
+    body: String,
+    key: String,
+}
+
+fn server() -> (tiny_http::Server, u16) {
+    let s = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let port = s.server_addr().to_ip().unwrap().port();
+    (s, port)
+}
+
+/// Un proxy devant un fournisseur qui répond ce que `reply` tire de la requête reçue.
+fn setup(kind: &'static str, reply: fn(&str) -> String) -> (String, Receiver<Seen>) {
+    let (up, up_port) = server();
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        for mut r in up.incoming_requests() {
+            let mut body = String::new();
+            r.as_reader().read_to_string(&mut body).unwrap();
+            let key = r.headers().iter().find(|h| h.field.equiv("x-api-key")).map(|h| h.value.to_string()).unwrap_or_default();
+            let answer = reply(&body);
+            tx.send(Seen { url: r.url().to_owned(), body, key }).unwrap();
+            let h = tiny_http::Header::from_bytes("Content-Type", kind).unwrap();
+            r.respond(tiny_http::Response::from_string(answer).with_header(h)).unwrap();
+        }
+    });
+    let rules = Rules {
+        keywords: vec![Keyword { find: "acme".into(), replace: "Client Un".into(), on: true }],
+        detectors: detectors::builtin(),
+        exclusions: Default::default(),
+        options: Options { note: false, ..Default::default() },
+    };
+    let proxy = Proxy {
+        rules,
+        mapping: Mutex::default(),
+        mapping_file: None,
+        upstream: Some(format!("http://127.0.0.1:{up_port}")),
+        allow_binary: false,
+    };
+    let (s, port) = server();
+    std::thread::spawn(move || serve(s, Arc::new(proxy)));
+    (format!("http://127.0.0.1:{port}"), rx)
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder().http_status_as_error(false).build().into()
+}
+
+fn post(url: &str, body: &Value) -> (u16, String) {
+    let mut r = agent().post(url).header("x-api-key", "cle-test").send(body.to_string()).unwrap();
+    (r.status().as_u16(), r.body_mut().read_to_string().unwrap())
+}
+
+const SECRETS: [&str; 4] = ["jean@acme.fr", "acme", "marie", "srv-db01"];
+
+fn conversation() -> Value {
+    json!({
+        "model": "claude-x", "max_tokens": 10, "stream": false,
+        "system": "Serveur srv-db01",
+        "messages": [
+            { "role": "user", "content": "Écris à jean@acme.fr" },
+            { "role": "assistant", "content": [{ "type": "tool_use", "id": "t1", "name": "run",
+                "input": { "name": "user=marie", "path": "C:\\Users\\marie\\x" } }] },
+            { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "ok user=marie acme" }] }
+        ]
+    })
+}
+
+/// Répond avec les textes reçus, donc anonymisés, comme le ferait un modèle qui les cite.
+fn echo(body: &str) -> String {
+    let v: Value = serde_json::from_str(body).unwrap();
+    json!({ "content": [{ "type": "text", "text": v["messages"][0]["content"] }, v["messages"][1]["content"][0]] }).to_string()
+}
+
+#[test]
+fn nothing_leaves_in_clear_and_the_answer_is_restored() {
+    let (url, seen) = setup("application/json", echo);
+    let (status, answer) = post(&format!("{url}/v1/messages?beta=true"), &conversation());
+    assert_eq!(status, 200, "{answer}");
+    let got = seen.recv().unwrap();
+    for secret in SECRETS {
+        assert!(!got.body.contains(secret), "{secret} : {}", got.body);
+    }
+    assert_eq!((got.url.as_str(), got.key.as_str()), ("/v1/messages?beta=true", "cle-test"));
+    let sent: Value = serde_json::from_str(&got.body).unwrap();
+    assert_eq!((&sent["model"], &sent["messages"][1]["content"][0]["name"]), (&json!("claude-x"), &json!("run")));
+    let v: Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(v["content"][0]["text"], "Écris à jean@acme.fr");
+    assert_eq!(v["content"][1]["input"], conversation()["messages"][1]["content"][0]["input"]);
+}
+
+#[test]
+fn what_cannot_be_anonymized_is_not_sent() {
+    let (url, seen) = setup("application/json", echo);
+    let image = json!({ "messages": [{ "role": "user", "content": [{ "type": "image", "source": { "type": "base64", "data": "AAAA" } }] }] });
+    assert_eq!(post(&format!("{url}/v1/messages"), &image).0, 400);
+    assert_eq!(post(&format!("{url}/v1/embeddings"), &conversation()).0, 404);
+    let r = agent().post(format!("{url}/v1/messages")).header("Origin", "https://exemple.fr").send("{}").unwrap();
+    assert_eq!(r.status().as_u16(), 403);
+    let r = agent().post(format!("{url}/v1/messages")).send("pas du json").unwrap();
+    assert_eq!(r.status().as_u16(), 400);
+    assert!(seen.try_recv().is_err());
+}
+
+fn sse(events: &[Value]) -> String {
+    events.iter().map(|e| format!("event: {}\ndata: {e}\n\n", e["type"].as_str().unwrap_or("x"))).collect()
+}
+
+/// Le texte reçu, découpé au plus mal : en plein milieu des valeurs de remplacement.
+fn anthropic_stream(body: &str) -> String {
+    let v: Value = serde_json::from_str(body).unwrap();
+    let text = v["messages"][0]["content"].as_str().unwrap().to_owned();
+    let chars: Vec<char> = text.chars().collect();
+    let mut events = vec![json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } })];
+    for c in chars.chunks(3) {
+        let piece: String = c.iter().collect();
+        events.push(json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": piece } }));
+    }
+    events.push(json!({ "type": "content_block_stop", "index": 0 }));
+    let args = json!({ "to": text }).to_string();
+    let (a, b) = args.split_at(args.len() / 2 - 1);
+    for piece in [a, b] {
+        events.push(json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "input_json_delta", "partial_json": piece } }));
+    }
+    events.push(json!({ "type": "content_block_stop", "index": 1 }));
+    sse(&events)
+}
+
+fn deltas(answer: &str, field: &str) -> String {
+    let data = answer.lines().filter_map(|l| l.strip_prefix("data: ")).filter_map(|d| serde_json::from_str::<Value>(d).ok());
+    data.filter_map(|v| v["delta"][field].as_str().map(str::to_owned)).collect()
+}
+
+#[test]
+fn split_values_are_restored_in_a_stream() {
+    const TEXT: &str = "Contacter jean@acme.fr puis le dossier chez acme, vite";
+    let (url, seen) = setup("text/event-stream", anthropic_stream);
+    let (status, answer) = post(&format!("{url}/v1/messages"), &json!({ "messages": [{ "role": "user", "content": TEXT }] }));
+    assert_eq!(status, 200);
+    assert!(!seen.recv().unwrap().body.contains("acme"));
+    assert_eq!(deltas(&answer, "text"), TEXT, "{answer}");
+    let args: Value = serde_json::from_str(&deltas(&answer, "partial_json")).unwrap();
+    assert_eq!(args["to"], TEXT);
+}
+
+fn openai_stream(body: &str) -> String {
+    let v: Value = serde_json::from_str(body).unwrap();
+    let text = v["messages"][0]["content"].as_str().unwrap().to_owned();
+    let (a, b) = text.split_at(text.len() - 3);
+    let chunk = |delta: Value, end: Value| format!("data: {}\n\n", json!({ "choices": [{ "index": 0, "delta": delta, "finish_reason": end }] }));
+    let call = |a: &str| json!({ "tool_calls": [{ "index": 0, "function": { "arguments": a } }] });
+    let args = json!({ "to": text }).to_string();
+    let (x, y) = args.split_at(10);
+    [
+        chunk(json!({ "content": a }), Value::Null),
+        chunk(json!({ "content": b }), Value::Null),
+        chunk(call(x), Value::Null),
+        chunk(call(y), Value::Null),
+        chunk(json!({}), json!("stop")),
+        "data: [DONE]\n\n".into(),
+    ]
+    .concat()
+}
+
+#[test]
+fn openai_stream_is_restored() {
+    const TEXT: &str = "mail à jean@acme.fr";
+    let (url, _seen) = setup("text/event-stream", openai_stream);
+    let (_, answer) = post(&format!("{url}/v1/chat/completions"), &json!({ "messages": [{ "role": "user", "content": TEXT }] }));
+    assert!(answer.ends_with("data: [DONE]\n\n"), "{answer}");
+    let data: Vec<Value> = answer.lines().filter_map(|l| l.strip_prefix("data: ")).filter_map(|d| serde_json::from_str(d).ok()).collect();
+    let text: String = data.iter().filter_map(|v| v["choices"][0]["delta"]["content"].as_str()).collect();
+    let args: String = data.iter().filter_map(|v| v["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"].as_str()).collect();
+    assert_eq!((text.as_str(), args), (TEXT, json!({ "to": TEXT }).to_string()));
+}
+
+#[test]
+fn clear_http_only_to_this_machine() {
+    for ok in ["https://api.example", "http://127.0.0.1:11434", "http://localhost/v1/"] {
+        assert!(check_upstream(ok).is_ok(), "{ok}");
+    }
+    for bad in ["http://api.example", "http://localhost.evil.example", "http://127.0.0.1@evil.example", "ftp://x"] {
+        assert!(check_upstream(bad).is_err(), "{bad}");
+    }
+}

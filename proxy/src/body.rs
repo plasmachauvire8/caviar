@@ -1,0 +1,120 @@
+//! Anonymisation d'une requête et restauration d'une réponse, au format des API
+//! Anthropic et OpenAI. Règle : tout texte est traité, sauf ce qui est structurel.
+//! Un champ inconnu est donc anonymisé plutôt que transmis en clair.
+use caviar::engine::{self, detectors::Detector, Keyword, Mapping, Options, Request};
+use caviar::lang::tr;
+use serde_json::Value;
+use std::collections::HashSet;
+
+/// Champs de structure, transmis tels quels. Sans effet dans les arguments d'un outil,
+/// où les mêmes noms peuvent porter des données (`{"name": "marie"}`).
+const KEPT: &[&str] = &[
+    "anthropic_version", "cache_control", "call_id", "id", "media_type", "model", "name", "object", "role", "service_tier",
+    "signature", "stop_reason", "finish_reason", "stream", "stream_options", "thinking", "tool_call_id", "tool_choice",
+    "tool_use_id", "type",
+];
+
+/// Règles de remplacement, communes à toutes les requêtes.
+pub struct Rules {
+    pub keywords: Vec<Keyword>,
+    pub detectors: Vec<Detector>,
+    pub exclusions: HashSet<String>,
+    pub options: Options,
+}
+
+impl Rules {
+    fn request(&self) -> Request<'_> {
+        Request { keywords: &self.keywords, detectors: &self.detectors, exclusions: &self.exclusions, options: &self.options }
+    }
+
+    /// Anonymise une requête. `Err` : elle contient ce qui ne peut pas l'être, ne rien
+    /// envoyer. Rend le nombre de remplacements.
+    pub fn anonymize(&self, body: &mut Value, map: &mut Mapping, allow_binary: bool) -> Result<usize, String> {
+        let req = self.request();
+        let mut n = 0;
+        walk(body, false, allow_binary, &mut |s| {
+            let out = engine::anonymize(s, &req, map);
+            n += out.spans.len();
+            *s = out.text;
+        })?;
+        Ok(n)
+    }
+
+    pub fn restore(&self, body: &mut Value, map: &Mapping) {
+        // Sans refus possible : les contenus binaires sont admis au retour.
+        let _ = walk(body, false, true, &mut |s| *s = self.restore_text(s, map));
+    }
+
+    pub fn restore_text(&self, text: &str, map: &Mapping) -> String {
+        engine::restore_exact(text, &self.request(), map).text
+    }
+
+    /// Arguments d'un outil : du JSON écrit dans une chaîne, qu'il faut relire pour que les
+    /// valeurs contenant des guillemets ou des barres restent correctement échappées.
+    pub fn restore_arguments(&self, json: &str, map: &Mapping) -> String {
+        match serde_json::from_str::<Value>(json) {
+            Ok(mut v) => {
+                let _ = walk(&mut v, true, true, &mut |s| *s = self.restore_text(s, map));
+                v.to_string()
+            }
+            Err(_) => self.restore_text(json, map),
+        }
+    }
+}
+
+/// Contenu que le moteur ne sait pas lire.
+fn is_binary(o: &serde_json::Map<String, Value>) -> bool {
+    match o.get("type").and_then(Value::as_str) {
+        Some("image_url" | "input_audio" | "input_image" | "input_file" | "file") => true,
+        Some("image" | "document") => {
+            let source = o.get("source").and_then(|s| s.get("type")).and_then(Value::as_str);
+            !matches!(source, Some("text" | "content"))
+        }
+        _ => false,
+    }
+}
+
+/// `data` : à l'intérieur des arguments d'un outil, où aucun champ n'est structurel.
+fn walk(v: &mut Value, data: bool, allow_binary: bool, f: &mut dyn FnMut(&mut String)) -> Result<(), String> {
+    match v {
+        Value::String(s) => f(s),
+        Value::Array(a) => {
+            for x in a {
+                walk(x, data, allow_binary, f)?;
+            }
+        }
+        Value::Object(o) => {
+            if !data {
+                // La réflexion du modèle est signée : la modifier la ferait refuser au tour
+                // suivant. Elle ne contient que les valeurs de remplacement.
+                if matches!(o.get("type").and_then(Value::as_str), Some("thinking" | "redacted_thinking")) {
+                    return Ok(());
+                }
+                if is_binary(o) {
+                    return match allow_binary {
+                        true => Ok(()),
+                        false => Err(tr("la requête contient une image ou un fichier, impossible à anonymiser").into()),
+                    };
+                }
+            }
+            for (k, x) in o.iter_mut() {
+                if !data && KEPT.contains(&k.as_str()) {
+                    continue;
+                }
+                match x {
+                    Value::String(s) if k == "arguments" => match serde_json::from_str::<Value>(s) {
+                        Ok(mut args) => {
+                            walk(&mut args, true, allow_binary, f)?;
+                            *s = args.to_string();
+                        }
+                        Err(_) => f(s),
+                    },
+                    Value::Object(_) if k == "input" => walk(x, true, allow_binary, f)?,
+                    _ => walk(x, data, allow_binary, f)?,
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}

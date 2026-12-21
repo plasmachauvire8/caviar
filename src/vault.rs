@@ -1,10 +1,13 @@
 //! Coffre : Argon2id(PIN) -> XChaCha20-Poly1305, puis DPAPI (compte Windows).
 //! Il faut donc à la fois le PIN et la session Windows de l'utilisateur.
+use crate::engine::Mapping;
 use crate::lang::tr;
+use crate::trf;
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chacha20poly1305::{aead::Aead, KeyInit, XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Cryptography::{
@@ -96,6 +99,24 @@ pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
 
 pub fn unprotect(data: &[u8]) -> Result<Vec<u8>, String> {
     dpapi(data, false)
+}
+
+/// Correspondances lues d'un fichier chiffré pour le compte Windows.
+pub fn load_mapping(path: &Path) -> Result<Mapping, String> {
+    let bad = |e: String| trf!("{name} : correspondances illisibles ({e})", name = path.display(), e = e);
+    let raw = std::fs::read(path).map_err(|e| bad(e.to_string()))?;
+    let plain = Zeroizing::new(unprotect(&raw).map_err(bad)?);
+    serde_json::from_slice(&plain).map_err(|e| bad(e.to_string()))
+}
+
+/// Écriture puis renommage : une coupure ne laisse pas un fichier tronqué.
+pub fn save_mapping(path: &Path, map: &Mapping) -> Result<(), String> {
+    let failed = |e: std::io::Error| trf!("{name} : écriture impossible ({e})", name = path.display(), e = e);
+    let json = Zeroizing::new(serde_json::to_vec(map).map_err(|e| e.to_string())?);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    std::fs::write(&tmp, protect(&json)?).map_err(failed)?;
+    std::fs::rename(&tmp, path).map_err(failed)
 }
 
 fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {

@@ -29,8 +29,9 @@ Every member uses multi-factor authentication for GitHub and SignPath.
 ## Privacy
 
 This program will not transfer any information to other networked systems unless specifically
-requested by the user or the person installing or operating it. Caviar has no network code: no
-telemetry, no update check.
+requested by the user or the person installing or operating it. `Caviar.exe` and `caviar-cli.exe`
+have no network code: no telemetry, no update check. The optional `caviar-proxy`, not part of the
+releases, forwards the requests you send it, anonymized, to the AI provider you use.
 
 ## System changes and removal
 

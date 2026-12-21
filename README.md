@@ -2,7 +2,7 @@
 
 # Caviar
 
-Anonymize logs and text before sending them to an AI, a support team or a forum, then restore the reply. Everything happens on your machine: no network access.
+Anonymize logs and text before sending them to an AI, a support team or a forum, then restore the reply. Everything happens on your machine: the app has no network access. Only the optional [AI proxy](#ai-proxy-preview) talks to the provider you choose.
 
 **English** · [Français](README.fr.md)
 
@@ -60,6 +60,32 @@ caviar-cli restore --lists lists.json --map session.map --output back reply.txt
 - Existing files are only replaced with `--force`, never the originals. Output is UTF-8.
 
 All options: `caviar-cli --help`.
+
+## AI proxy (preview)
+
+`caviar-proxy` sits between an AI tool and its provider: it anonymizes each request before it leaves and restores the answer, streaming included. It is a separate program, not yet part of the releases: build it with `cargo build --release -p caviar-proxy`.
+
+```powershell
+caviar-proxy --lists lists.json
+```
+
+Then point the tool at it:
+
+```powershell
+$env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8484"
+```
+
+```powershell
+$env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
+```
+
+- Anthropic `/v1/messages` and OpenAI `/v1/chat/completions`; other addresses are refused, so nothing slips through unexamined.
+- It listens on `127.0.0.1` only and refuses requests coming from a web page. API keys are passed on, never stored.
+- Requests with images or files are refused, unless `--allow-binary` (they then leave as they are).
+- `--upstream <url>` sends to another compatible provider or to a local model.
+- Mappings stay in memory, or in an encrypted file with `--map`.
+
+**Detection relies on patterns: a value it misses is sent in clear.** Add your sensitive words as keywords, and use `--strict` to also replace what merely looks like a name.
 
 ## Security
 

@@ -99,21 +99,6 @@ fn write(path: &Path, data: &[u8]) -> Result<(), String> {
     std::fs::write(path, data).map_err(|e| trf!("{name} : écriture impossible ({e})", name = path.display(), e = e))
 }
 
-fn load_map(path: &Path) -> Result<Mapping, String> {
-    let bad = |e: String| trf!("{name} : correspondances illisibles ({e})", name = path.display(), e = e);
-    let plain = zeroize::Zeroizing::new(vault::unprotect(&read(path)?).map_err(bad)?);
-    serde_json::from_slice(&plain).map_err(|e| bad(e.to_string()))
-}
-
-/// Écriture puis renommage : une coupure ne laisse pas un fichier tronqué.
-fn save_map(path: &Path, map: &Mapping) -> Result<(), String> {
-    let json = zeroize::Zeroizing::new(serde_json::to_vec(map).map_err(|e| e.to_string())?);
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    write(Path::new(&tmp), &vault::protect(&json)?)?;
-    std::fs::rename(&tmp, path).map_err(|e| trf!("{name} : écriture impossible ({e})", name = path.display(), e = e))
-}
-
 /// Fichiers de sortie, tous contrôlés avant d'en écrire un seul.
 fn targets(a: &Args, dir: &Path) -> Result<Vec<PathBuf>, String> {
     std::fs::create_dir_all(dir).map_err(|e| trf!("{name} : écriture impossible ({e})", name = dir.display(), e = e))?;
@@ -145,7 +130,7 @@ fn run(a: Args) -> Result<(), String> {
         lists::import(&text, &mut w).map_err(|e| trf!("Importation impossible : {e}", e = e))?;
     }
     let mut map = match &a.map {
-        Some(p) if p.exists() || !a.forward => load_map(p)?,
+        Some(p) if p.exists() || !a.forward => vault::load_mapping(p)?,
         _ => Mapping::default(),
     };
     let options = Options { strict: a.strict, note: !a.no_note, ..w.options.clone() };
@@ -166,7 +151,7 @@ fn run(a: Args) -> Result<(), String> {
         };
         // Avant le résultat : un texte anonymisé sans ses correspondances ne se restaure pas.
         if let (true, Some(p)) = (a.forward, &a.map) {
-            save_map(p, &map)?;
+            vault::save_mapping(p, &map)?;
         }
         // Les fins de ligne Windows sont rendues telles quelles.
         let windows = bytes.windows(2).any(|w| w == b"\r\n") || bytes.windows(4).any(|w| w == b"\r\0\n\0");

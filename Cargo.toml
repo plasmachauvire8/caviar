@@ -41,5 +41,8 @@ panic = "abort"
 [profile.dev.package."*"]
 opt-level = 2
 
+[workspace]
+members = ["proxy"]
+
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

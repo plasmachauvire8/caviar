@@ -2,7 +2,7 @@
 
 # Caviar
 
-Anonymise journaux et textes avant de les envoyer à une IA, un support ou un forum, puis restaure la réponse. Tout se passe sur le poste : aucun accès réseau.
+Anonymise journaux et textes avant de les envoyer à une IA, un support ou un forum, puis restaure la réponse. Tout se passe sur le poste : l'application n'a aucun accès réseau. Seul le [proxy IA](#proxy-ia-aperçu), facultatif, communique avec le fournisseur que vous choisissez.
 
 [English](README.md) · **Français**
 
@@ -60,6 +60,32 @@ caviar-cli restore --lists listes.json --map session.map --output retour reponse
 - Un fichier existant n'est remplacé qu'avec `--force`, jamais l'original. La sortie est en UTF-8.
 
 Toutes les options : `caviar-cli --help`.
+
+## Proxy IA (aperçu)
+
+`caviar-proxy` se place entre un outil d'IA et son fournisseur : il anonymise chaque requête avant qu'elle parte et restaure la réponse, en flux compris. C'est un programme à part, pas encore dans les versions publiées : le construire avec `cargo build --release -p caviar-proxy`.
+
+```powershell
+caviar-proxy --lists listes.json
+```
+
+Puis lui adresser l'outil :
+
+```powershell
+$env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8484"
+```
+
+```powershell
+$env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
+```
+
+- `/v1/messages` d'Anthropic et `/v1/chat/completions` d'OpenAI ; les autres adresses sont refusées, pour que rien ne passe sans être examiné.
+- Écoute sur `127.0.0.1` seulement, refuse les requêtes venant d'une page web. Les clés d'API sont transmises, jamais enregistrées.
+- Les requêtes contenant des images ou des fichiers sont refusées, sauf `--allow-binary` (ils partent alors tels quels).
+- `--upstream <url>` envoie vers un autre fournisseur compatible ou un modèle local.
+- Les correspondances restent en mémoire, ou dans un fichier chiffré avec `--map`.
+
+**La détection repose sur des motifs : une valeur manquée part en clair.** Ajoutez vos mots sensibles aux mots-clés, et `--strict` remplace aussi ce qui ressemble seulement à un nom.
 
 ## Sécurité
 
