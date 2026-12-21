@@ -654,11 +654,22 @@ impl App {
                     segmented(ui, t, &mut self.mode, &[(Mode::Anonymize, "Anonymisation"), (Mode::Compare, "Comparaison")]);
                 });
             });
-            let right = Rect::from_min_max(egui::pos2(full.right() - 28.0, full.top()), full.max);
+            let right = Rect::from_min_max(egui::pos2(full.right() - 96.0, full.top()), full.max);
             ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
-                if icon_button(ui, t, icon::GEAR, "Réglages (Ctrl+,)", false).clicked() {
-                    self.open_settings();
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icon_button(ui, t, icon::GEAR, "Réglages (Ctrl+,)", false).clicked() {
+                        self.open_settings();
+                    }
+                    let s = &mut self.settings;
+                    for (on, glyph, tip) in [
+                        (&mut s.line_numbers, icon::NUMBERS, "Numéros de ligne"),
+                        (&mut s.wrap, icon::WRAP, "Retour à la ligne automatique"),
+                    ] {
+                        if icon_button(ui, t, glyph, tip, *on).clicked() {
+                            *on = !*on;
+                        }
+                    }
+                });
             });
         });
     }

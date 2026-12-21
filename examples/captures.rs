@@ -55,10 +55,9 @@ impl eframe::App for Shots {
         if self.step != 0 || !(5..=13).contains(&self.frame) {
             return;
         }
-        let modifiers = egui::Modifiers::ALT;
-        let (a, b) = (egui::pos2(202.0, 92.0), egui::pos2(260.0, 252.0));
-        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
-        raw.modifiers = modifiers;
+        let modifiers = egui::Modifiers::NONE;
+        let (a, b) = (egui::pos2(187.0, 92.0), egui::pos2(245.0, 252.0));
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Middle, pressed, modifiers };
         raw.focused = true;
         raw.events = match self.frame {
             5 => vec![egui::Event::PointerMoved(a)],

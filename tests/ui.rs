@@ -37,9 +37,9 @@ impl Bench {
     fn modifiers(&self) -> Modifiers {
         if self.alt { Modifiers::ALT } else { Modifiers::NONE }
     }
-    fn drag(&mut self, a: Pos2, b: Pos2) {
+    fn drag(&mut self, a: Pos2, b: Pos2, which: PointerButton) {
         let m = self.modifiers();
-        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: m };
+        let button = |pos, pressed| Event::PointerButton { pos, button: which, pressed, modifiers: m };
         self.frame(vec![Event::PointerMoved(a)]);
         self.frame(vec![button(a, true)]);
         for k in 1..=5 {
@@ -169,7 +169,7 @@ fn alt_click_and_alt_drag_edit_several_lines() {
     b.app.set_text(Side::Left, "aaaa\nbbbb\ncccc".into(), None);
     b.settle();
     b.alt = true;
-    b.drag(at(0.0, 89.0), at(2.0, 400.0));
+    b.drag(at(0.0, 74.0), at(2.0, 400.0), PointerButton::Primary);
     b.alt = false;
     b.write("x");
     assert_eq!(b.app.workspace().left, "x\nx\nx");
@@ -179,6 +179,37 @@ fn alt_click_and_alt_drag_edit_several_lines() {
     assert_eq!(b.app.workspace().left, "x\nxy\nx");
     b.key(Key::Z, Modifiers::COMMAND);
     assert_ne!(b.app.workspace().left, "x\nxy\nx");
+}
+
+#[test]
+fn middle_button_selects_a_column() {
+    let mut b = Bench::new("middle");
+    let at = |line: f32, x: f32| pos2(x, 93.0 + 20.0 * line);
+    b.app.set_text(Side::Left, "aaaa\nbbbb\ncccc\ndddd".into(), None);
+    b.settle();
+    b.drag(at(0.0, 74.0), at(2.0, 400.0), PointerButton::Middle);
+    b.write("x");
+    assert_eq!(b.app.workspace().left, "x\nx\nx\ndddd");
+    // Tout droit vers le bas : un curseur par ligne, sans sélection.
+    b.drag(at(0.0, 74.0), at(3.0, 74.0), PointerButton::Middle);
+    b.write("- ");
+    assert_eq!(b.app.workspace().left, "- x\n- x\n- x\n- dddd");
+    // Un simple clic du milieu : curseur ordinaire.
+    b.drag(at(1.0, 400.0), at(1.0, 400.0), PointerButton::Middle);
+    b.write("!");
+    assert_eq!(b.app.workspace().left, "- x\n- x!\n- x\n- dddd");
+    b.click(at(3.0, 400.0));
+    b.write("?");
+    assert_eq!(b.app.workspace().left, "- x\n- x!\n- x\n- dddd?");
+}
+
+#[test]
+fn quick_buttons_toggle_wrap_and_line_numbers() {
+    let mut b = Bench::new("quick");
+    let before = (b.app.settings_mut().wrap, b.app.settings_mut().line_numbers);
+    b.click(pos2(1300.0 - 8.0 - 28.0 - 6.0 - 14.0, 20.0));
+    b.click(pos2(1300.0 - 8.0 - 56.0 - 12.0 - 14.0, 20.0));
+    assert_eq!((b.app.settings_mut().wrap, b.app.settings_mut().line_numbers), (!before.0, !before.1));
 }
 
 #[test]

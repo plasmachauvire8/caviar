@@ -414,7 +414,7 @@ impl App {
                     ("Ctrl+Entrée", "Anonymiser et copier"),
                     ("Ctrl+Maj+Entrée", "Restaurer et copier"),
                     ("Alt+clic", "Ajouter ou retirer un curseur"),
-                    ("Alt+glisser", "Sélectionner une colonne"),
+                    ("Molette+glisser", "Sélectionner une colonne (ou Alt+glisser)"),
                     ("Ctrl+L", "Verrouiller le coffre"),
                     ("Ctrl+1, Ctrl+2", "Anonymisation, Comparaison"),
                     ("Alt+1 à Alt+4", "Panneaux de gauche"),

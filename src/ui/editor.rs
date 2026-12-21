@@ -57,6 +57,9 @@ pub struct Editor {
     carets: Carets,
     /// Point de départ d'une sélection en colonne, dans le repère du texte.
     column: Option<Pos2>,
+    /// Sélection en colonne au bouton du milieu : point de départ à l'écran.
+    middle: Option<Pos2>,
+    refocus: bool,
     /// Taille du texte à la dernière image : s'il change ailleurs, les curseurs sont périmés.
     seen_len: usize,
 }
@@ -235,7 +238,7 @@ impl Editor {
         let num_font = FontId::monospace(look.font_size - 1.0);
         let gutter = if look.numbers {
             let digits = self.line_count().max(1).ilog10() as f32 + 1.0;
-            digits.max(3.0) * look.font_size * 0.56 + 22.0
+            digits.max(2.0) * look.font_size * 0.56 + 14.0
         } else {
             8.0
         };
@@ -274,10 +277,25 @@ impl Editor {
         if self.carets.is_active() && (self.seen_len != text.len() || !self.carets.is_valid(text)) {
             self.carets.clear();
         }
+        // Pendant un geste du milieu, l'éditeur est inerte et egui lui retire le clavier.
+        if self.middle.is_some() || std::mem::take(&mut self.refocus) {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
         let before = ui.ctx().memory(|m| m.has_focus(id)).then(|| cursor_bytes(ui, id, text)).flatten();
         let typed = keys(ui, id, &mut self.carets, text);
         if let Some(c) = self.carets.main() {
             place_cursor(ui, id, text, c.head, c.head);
+        }
+        let (down, pressed, pointer) = ui.input(|i| {
+            let middle = egui::PointerButton::Middle;
+            (i.pointer.button_down(middle), i.pointer.button_pressed(middle), i.pointer.interact_pos())
+        });
+        if pressed && ui.rect_contains_pointer(area) {
+            self.middle = pointer;
+        }
+        let middle = self.middle;
+        if !down && self.middle.take().is_some() {
+            self.refocus = true;
         }
         let (carets, column) = (&mut self.carets, &mut self.column);
 
@@ -294,6 +312,8 @@ impl Editor {
                 .id(id)
                 .frame(false)
                 .code_editor()
+                // Sinon egui ferait sa propre sélection, ligne à ligne, avec ce bouton.
+                .interactive(middle.is_none())
                 .margin(Margin { left: 4, right: 24, top: 8, bottom: 24 })
                 .desired_width(f32::INFINITY)
                 .min_size(egui::vec2(0.0, area.height()))
@@ -307,7 +327,10 @@ impl Editor {
                     ui.scroll_to_rect(r.expand(12.0), None);
                 }
             }
-            mouse(ui, id, &edit, text, carets, column, before);
+            match (middle, pointer) {
+                (Some(from), Some(to)) => middle_drag(ui, id, &edit, text, carets, column, (from, to), pressed, down),
+                _ => mouse(ui, id, &edit, text, carets, column, before),
+            }
             if carets.is_active() && ui.memory(|m| m.has_focus(id)) {
                 paint_carets(ui, t, &edit.galley, edit.galley_pos, text, carets);
                 // Échap quitte les curseurs multiples, pas l'éditeur.
@@ -366,7 +389,7 @@ impl Editor {
                     break;
                 }
                 let on = current.is_some_and(|c| c >= a && c < b);
-                let pos = Pos2::new(gutter_rect.right() - 12.0, y);
+                let pos = Pos2::new(gutter_rect.right() - 8.0, y);
                 p.text(pos, Align2::RIGHT_CENTER, i + 1, num_font.clone(), if on { t.text } else { t.number });
             }
         }
@@ -581,6 +604,43 @@ fn mouse(
     if r.clicked() || r.dragged() || r.drag_stopped() {
         ui.memory_mut(|m| m.request_focus(id));
         ui.ctx().request_repaint();
+    }
+}
+
+/// Bouton du milieu : glisser sélectionne une colonne, un simple clic place le curseur.
+#[allow(clippy::too_many_arguments)]
+fn middle_drag(
+    ui: &Ui,
+    id: Id,
+    edit: &egui::text_edit::TextEditOutput,
+    text: &str,
+    carets: &mut Carets,
+    column: &mut Option<Pos2>,
+    (from, to): (Pos2, Pos2),
+    pressed: bool,
+    down: bool,
+) {
+    let origin = edit.galley_pos.to_vec2();
+    if pressed {
+        // Repère du texte : le départ reste juste si la vue défile pendant le geste.
+        *column = Some(from - origin);
+    }
+    let start = column.unwrap_or(from - origin);
+    let end = if (to - from).length() < 4.0 { start } else { to - origin };
+    carets.set(column_carets(&edit.galley, text, start, end));
+    if !carets.is_active() {
+        // Sous la dernière ligne : fin du texte.
+        carets.toggle(text.len());
+    }
+    ui.scroll_to_rect(Rect::from_center_size(to, Vec2::splat(4.0)), None);
+    ui.memory_mut(|m| m.request_focus(id));
+    ui.ctx().request_repaint();
+    if !down {
+        *column = None;
+        if let ([c], true) = (carets.all(), carets.is_active()) {
+            place_cursor(ui, id, text, c.anchor, c.head);
+            carets.clear();
+        }
     }
 }
 

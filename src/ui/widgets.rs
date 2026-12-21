@@ -8,6 +8,8 @@ pub mod icon {
     pub const SHIELD: &str = "\u{EA18}";
     pub const LINK: &str = "\u{E71B}";
     pub const HISTORY: &str = "\u{E81C}";
+    pub const WRAP: &str = "\u{E751}";
+    pub const NUMBERS: &str = "#";
     pub const GEAR: &str = "\u{E713}";
     pub const OPEN: &str = "\u{E8E5}";
     pub const SAVE: &str = "\u{E74E}";
