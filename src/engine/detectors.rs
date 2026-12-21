@@ -4,10 +4,9 @@ use super::validate::Check;
 use crate::lang::tr;
 use fancy_regex::{Captures, Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::{Arc, LazyLock, Mutex};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Detector {
@@ -135,17 +134,15 @@ pub fn merge(saved: &[StoredDetector]) -> Vec<Detector> {
 }
 
 /// Compile, avec cache et limite de retour arrière (un motif personnalisé peut être coûteux).
-pub fn compile(pattern: &str) -> Result<Rc<Regex>, String> {
-    thread_local!(static CACHE: RefCell<HashMap<String, Rc<Regex>>> = RefCell::default());
-    CACHE.with(|c| {
-        if let Some(r) = c.borrow().get(pattern) {
-            return Ok(r.clone());
-        }
-        let r = RegexBuilder::new(pattern).backtrack_limit(2_000_000).build().map_err(|e| e.to_string())?;
-        let r = Rc::new(r);
-        c.borrow_mut().insert(pattern.to_owned(), r.clone());
-        Ok(r)
-    })
+pub fn compile(pattern: &str) -> Result<Arc<Regex>, String> {
+    static CACHE: LazyLock<Mutex<HashMap<String, Arc<Regex>>>> = LazyLock::new(Default::default);
+    let cache = || CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(r) = cache().get(pattern) {
+        return Ok(r.clone());
+    }
+    // Hors du verrou : la compilation ne doit pas retenir les autres détecteurs.
+    let r = RegexBuilder::new(pattern).backtrack_limit(2_000_000).build().map_err(|e| e.to_string())?;
+    Ok(cache().entry(pattern.to_owned()).or_insert_with(|| Arc::new(r)).clone())
 }
 
 pub fn value_range(rx: &Regex, caps: &Captures) -> Range<usize> {

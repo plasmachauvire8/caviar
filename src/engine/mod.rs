@@ -157,6 +157,9 @@ pub struct Request<'a> {
     pub options: &'a Options,
 }
 
+/// Taille de texte à partir de laquelle les détecteurs tournent chacun dans un fil.
+const PARALLEL_FROM: usize = 16 * 1024;
+
 static VERSION_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)(?:\bv|\bversion|\bver|\brelease|\brel|\brev|\bbuild|\bfirmware|\bkb|\bpatch|\bupdate|\bsp|\bfile ?version|\bproduct ?version)\s*[:=#]?\s*$",
@@ -211,19 +214,31 @@ pub fn anonymize(text: &str, req: &Request, map: &mut Mapping) -> Output {
 
     let known = map.tokens.find_all(text);
     if o.detections {
-        for d in req.detectors.iter().filter(|d| d.on) {
-            let Ok(rx) = detectors::compile(&d.pattern) else { continue };
-            for caps in rx.captures_iter(text).flatten() {
-                let r = detectors::value_range(&rx, &caps);
+        let accepted = |d: &Detector| {
+            let Ok(rx) = detectors::compile(&d.pattern) else { return vec![] };
+            let keep = |r: &Range<usize>| {
                 let val = &text[r.clone()];
-                if val.is_empty()
+                !(val.is_empty()
                     || done.contains(val)
                     || req.exclusions.contains(&val.to_lowercase())
-                    || tokens::overlaps(&known, &r)
-                    || !d.check.accepts(val)
-                {
-                    continue;
-                }
+                    || tokens::overlaps(&known, r)
+                    || !d.check.accepts(val))
+            };
+            rx.captures_iter(text).flatten().map(|c| detectors::value_range(&rx, &c)).filter(keep).collect::<Vec<_>>()
+        };
+        let on: Vec<&Detector> = req.detectors.iter().filter(|d| d.on).collect();
+        // Les recherches sont indépendantes et peuvent se faire de front ; l'ajout au plan
+        // reste dans l'ordre de priorité, donc le résultat ne change pas.
+        let found: Vec<Vec<Range<usize>>> = if text.len() < PARALLEL_FROM {
+            on.iter().map(|d| accepted(d)).collect()
+        } else {
+            std::thread::scope(|s| {
+                let threads: Vec<_> = on.iter().map(|d| s.spawn(|| accepted(d))).collect();
+                threads.into_iter().map(|t| t.join().expect("détecteur")).collect()
+            })
+        };
+        for (d, ranges) in on.iter().zip(found) {
+            for r in ranges {
                 plan.add(Pending {
                     range: r,
                     kind: Kind::Detection,
