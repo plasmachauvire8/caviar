@@ -1333,8 +1333,13 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.label(RichText::new(title).family(theme::bold()));
-                ui.add(egui::Label::new(RichText::new(detail).color(t.muted).size(12.0)).truncate());
+                // Un seul texte : les deux tailles partagent la même ligne de base.
+                let size = egui::TextStyle::Body.resolve(ui.style()).size;
+                let format = |size, family, color| egui::TextFormat { valign: egui::Align::BOTTOM, ..egui::TextFormat::simple(egui::FontId::new(size, family), color) };
+                let mut job = egui::text::LayoutJob::default();
+                job.append(title, 0.0, format(size, theme::bold(), ui.visuals().text_color()));
+                job.append(detail, 8.0, format(12.0, egui::FontFamily::Proportional, t.muted));
+                ui.add(egui::Label::new(job).truncate());
             });
         });
         Rect::from_min_max(egui::pos2(rect.left(), head.bottom() + 1.0), rect.max - Vec2::splat(theme::RADIUS as f32 / 3.0))
