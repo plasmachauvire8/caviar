@@ -283,10 +283,37 @@ pub fn model_dir(dir: PathBuf) -> PathBuf {
     dir
 }
 
+/// Mots courants que les modèles prennent pour des noms : « Lis les fichiers du projet » donne
+/// « projet », « Le chef de projet a validé » donne « Le chef de projet ».
+const COMMON: &[&str] = &[
+    // Mots de liaison
+    "l", "d", "le", "la", "les", "un", "une", "des", "du", "de", "ce", "cet", "cette", "ces", "mon", "ma", "mes", "ton", "ta", "tes",
+    "son", "sa", "ses", "notre", "nos", "votre", "vos", "leur", "leurs", "the", "a", "an", "of", "this", "that", "my", "your", "our",
+    "their",
+    // Catégories cherchées et mots voisins
+    "personne", "personnes", "organisation", "organisations", "lieu", "lieux", "projet", "projets", "machine", "machines", "compte",
+    "comptes", "nom", "noms", "utilisateur", "utilisateurs", "utilisatrice", "utilisatrices", "entreprise", "entreprises", "société",
+    "sociétés", "client", "clients", "cliente", "clientes", "fournisseur", "fournisseurs", "équipe", "équipes", "service", "services",
+    "chef", "chefs", "cheffe", "collègue", "collègues", "serveur", "serveurs", "ordinateur", "ordinateurs", "poste", "postes", "réseau",
+    "réseaux", "application", "applications", "logiciel", "logiciels", "dossier", "dossiers", "fichier", "fichiers", "répertoire",
+    "répertoires", "dépôt", "dépôts", "site", "sites", "bureau", "bureaux", "ville", "villes", "pays",
+    "person", "persons", "people", "organization", "organizations", "place", "places", "project", "projects", "account", "accounts",
+    "name", "names", "user", "users", "company", "companies", "customer", "customers", "supplier", "suppliers", "team", "teams",
+    "manager", "server", "servers", "computer", "computers", "host", "hosts", "network", "networks", "software", "folder", "folders",
+    "file", "files", "directory", "directories", "repository", "repositories", "office", "offices", "city", "cities", "country",
+    "countries",
+];
+
+/// Rien que des mots courants. « Projet Atlas » n'en est pas : « Atlas » désigne quelque chose.
+fn is_common(v: &str) -> bool {
+    let mut words = v.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    words.all(|w| COMMON.contains(&w.to_lowercase().as_str()))
+}
+
 /// Trop courte, une valeur serait remplacée au milieu des mots ; sans lettre, c'est un
-/// nombre ou une ponctuation.
+/// nombre ou une ponctuation ; faite de mots courants, elle n'identifie personne.
 pub(crate) fn usable(v: &str) -> bool {
-    v.chars().count() >= 3 && v.chars().any(char::is_alphabetic)
+    v.chars().count() >= 3 && v.chars().any(char::is_alphabetic) && !is_common(v)
 }
 
 /// Une valeur par graphie, quelle que soit la casse : la première trouvée.
@@ -422,6 +449,16 @@ mod tests {
         assert_eq!(parts("De : Héloïse Vanterpool\nMme VANTERPOOL, Vanterpool"), ["VANTERPOOL"]);
         assert_eq!(parts("Héloïse a appelé"), ["Héloïse"], "nom connu d'un texte précédent");
         assert!(parts("Héloïse Vanterpool, une rose, le Van, la Brasserie, Vanterpoolien").is_empty());
+    }
+
+    #[test]
+    fn common_words_are_not_names() {
+        for v in ["projet", "Projet", "PROJETS", "Le chef de projet", "l'entreprise", "nom d'utilisateur", "the project"] {
+            assert!(!usable(v), "{v}");
+        }
+        for v in ["Projet Atlas", "projet-atlas", "Tournesol", "serveur zeus", "Société Morel"] {
+            assert!(usable(v), "{v}");
+        }
     }
 
     #[test]
