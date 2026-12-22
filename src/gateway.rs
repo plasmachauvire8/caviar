@@ -19,6 +19,8 @@ pub struct Control {
     pub allow_binary: bool,
     /// Seulement la conversation et les résultats d'outils.
     pub messages_only: bool,
+    /// Messages des discussions de l'application Claude.
+    pub discussions: bool,
     pub keywords: Vec<Keyword>,
     pub detectors: Vec<StoredDetector>,
     pub options: Options,

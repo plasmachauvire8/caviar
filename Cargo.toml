@@ -27,7 +27,7 @@ chacha20poly1305 = "0.10"
 getrandom = "0.3"
 zeroize = "1"
 rfd = "0.15"
-windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_Storage_FileSystem", "Win32_Globalization", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Diagnostics_Debug"] }
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_Storage_FileSystem", "Win32_Globalization", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Diagnostics_Debug", "Win32_UI_Accessibility", "Win32_UI_HiDpi"] }
 # Passerelle IA : serveur local et appels aux fournisseurs, certificats de Windows.
 tiny_http = "0.12"
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
@@ -38,6 +38,8 @@ regex = "1"
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 # Zone de notification : Caviar fermé reste en arrière-plan.
 tray-icon = "0.21"
+# Champ de saisie de l'application Claude : lu par l'accessibilité de Windows (UI Automation).
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Accessibility"] }
 
 [build-dependencies]
 winresource = "0.1"

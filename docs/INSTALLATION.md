@@ -187,6 +187,8 @@ In use:
 
 Do not also add `ANTHROPIC_BASE_URL` to the same project: one method per project.
 
+The app's **chats** (outside the Code tab) need no setting per project: [what is protected, what is not](../README.md#claude-desktop-app-chats).
+
 ### Codex
 
 Add to `%USERPROFILE%\.codex\config.toml`. The `model_provider` line goes at the top of the file, before any `[table]`.

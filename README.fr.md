@@ -115,6 +115,19 @@ L'application de bureau ignore `ANTHROPIC_BASE_URL`. Sans clé d'API ni changeme
 
 Caviar fermé ou coffre verrouillé : outils refusés, messages bloqués, rien ne passe en clair. Les fichiers joints avec `@` et le contenu de `CLAUDE.md` n'empruntent pas les outils : ils ne sont pas anonymisés.
 
+### Application de bureau Claude : discussions
+
+Les discussions vont droit à claude.ai, sans hook ni passerelle possible. Caviar agit donc sur le champ de saisie (Réglages, « Passerelle IA », « Anonymiser aussi les discussions de l'application Claude », allumé par défaut ; sans effet si l'anonymisation de la passerelle est éteinte) :
+
+- **Entrée** ou clic sur **Envoyer** : le message est anonymisé sur place, puis envoyé ;
+- **Ctrl+V** : c'est la version anonymisée qui est collée, long texte transformé en pièce jointe compris ; le presse-papiers est rendu ensuite ;
+- coffre fermé, analyse IA en échec ou champ illisible : rien n'est envoyé, un son le signale ;
+- réponses affichées avec les remplaçants : **Ctrl+Alt+R** sur une sélection ;
+- pour lire le champ, Caviar le copie : une image dans le presse-papiers est perdue à l'envoi, et l'historique du presse-papiers de Windows (Win+V), s'il est activé, garde le texte d'origine ;
+- les messages figurent dans l'historique, « Échanges IA ».
+
+**Non protégés** : fichiers et images joints, texte collé par le menu du clic droit s'il devient une pièce jointe, dictée et mode vocal, modification d'un message déjà envoyé (Ctrl+Alt+A y marche), envoi au clavier depuis le bouton, claude.ai dans un navigateur. Caviar fermé, rien n'est retenu : tout part en clair. La liste des projets ne s'applique pas aux discussions.
+
 ## Analyse IA
 
 Activation : [guide pas à pas](docs/INSTALLATION.fr.md#2-activer-lanalyse-ia).

@@ -115,6 +115,19 @@ The desktop app ignores `ANTHROPIC_BASE_URL`. With no API key and no account cha
 
 Caviar closed or vault locked: tools refused, messages blocked, nothing passes in clear. Files attached with `@` and the content of `CLAUDE.md` don't go through tools: they are not anonymized.
 
+### Claude desktop app: chats
+
+Chats go straight to claude.ai, with no hook or gateway possible. Caviar therefore acts on the input field (Settings, "AI Gateway", "Also anonymize the chats of the Claude app", on by default; no effect when the gateway's anonymization is off):
+
+- **Enter** or a click on **Send**: the message is anonymized in place, then sent;
+- **Ctrl+V**: the anonymized version is pasted, including long text turned into an attachment; the clipboard is then put back;
+- vault locked, AI analysis failing or field unreadable: nothing is sent, a sound signals it;
+- answers shown with replacement values: **Ctrl+Alt+R** on a selection;
+- Caviar reads the field by copying it: an image in the clipboard is lost when sending, and Windows clipboard history (Win+V), if turned on, keeps the original text;
+- messages appear in the history, "AI exchanges".
+
+**Not protected**: attached files and images, text pasted from the right-click menu if it becomes an attachment, dictation and voice mode, editing a message already sent (Ctrl+Alt+A works there), sending with the keyboard from the button, claude.ai in a browser. With Caviar closed nothing is held back: everything leaves in clear. The project list does not apply to chats.
+
 ## AI Analysis
 
 Getting started: [step-by-step guide](docs/INSTALLATION.md#2-turn-on-the-ai-analysis).

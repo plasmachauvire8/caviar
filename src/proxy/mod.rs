@@ -50,6 +50,8 @@ pub struct Config {
     pub allow_binary: bool,
     /// N'anonymiser que la conversation et les résultats d'outils : voir `Held`.
     pub messages_only: bool,
+    /// Anonymiser les messages des discussions de l'application Claude : voir `hotkeys`.
+    pub discussions: bool,
     /// Analyse de chaque requête par un modèle, en plus des règles.
     pub ai: Option<AiSettings>,
     /// Dossiers de projet à anonymiser ; vide : tous. Voir `selected`.
@@ -62,7 +64,7 @@ pub struct Config {
 
 impl Config {
     pub fn new(rules: Rules, allow_binary: bool) -> Self {
-        Self { rules, anonymize: true, allow_binary, messages_only: false, ai: None, projects: vec![], excluded_projects: vec![], ready: true }
+        Self { rules, anonymize: true, allow_binary, messages_only: false, discussions: false, ai: None, projects: vec![], excluded_projects: vec![], ready: true }
     }
 
     /// Réglages reçus de Caviar.
@@ -78,6 +80,7 @@ impl Config {
             anonymize: c.anonymize,
             allow_binary: c.allow_binary,
             messages_only: c.messages_only,
+            discussions: c.discussions,
             ai: c.ai,
             projects: c.projects,
             excluded_projects: c.excluded_projects,

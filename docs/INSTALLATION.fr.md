@@ -187,6 +187,8 @@ Elle ignore `ANTHROPIC_BASE_URL`. La protection se pose projet par projet, avec 
 
 Ne pas ajouter aussi `ANTHROPIC_BASE_URL` au même projet : une seule méthode par projet.
 
+Les **discussions** de l'application (hors onglet Code) n'ont besoin d'aucun réglage par projet : [ce qui est protégé, ce qui ne l'est pas](../README.fr.md#application-de-bureau-claude--discussions).
+
 ### Codex
 
 Ajouter à `%USERPROFILE%\.codex\config.toml`. La ligne `model_provider` va en tête du fichier, avant tout `[tableau]`.

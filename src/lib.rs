@@ -2,6 +2,7 @@
 pub mod ai;
 pub mod clipboard;
 pub mod diff;
+pub mod discussion;
 pub mod engine;
 pub mod gateway;
 pub mod hotkeys;

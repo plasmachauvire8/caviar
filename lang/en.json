@@ -449,5 +449,20 @@
   "IA : partie d'un nom connu": "AI: part of a known name",
   "Repéré par": "Found by",
   "Seulement les messages et les résultats d'outils ; commandes laissées intactes": "Only messages and tool results; commands left untouched",
-  "Les consignes partent en clair, CLAUDE.md compris : dossier de travail, nom d'utilisateur, état git.": "Instructions leave in clear, CLAUDE.md included: working directory, user name, git status."
+  "Les consignes partent en clair, CLAUDE.md compris : dossier de travail, nom d'utilisateur, état git.": "Instructions leave in clear, CLAUDE.md included: working directory, user name, git status.",
+  "Anonymiser aussi les discussions de l'application Claude, à l'envoi": "Also anonymize the chats of the Claude app, when sending",
+  "Textes tapés ou collés seulement : fichiers joints, images et dictée vocale partent tels quels. Réponses affichées avec les remplaçants : Ctrl+Alt+R sur une sélection.": "Typed or pasted text only: attached files, images and voice mode leave as they are. Answers are shown with the replacement values: Ctrl+Alt+R on a selection.",
+  "discussions de Claude non protégées : {e}": "Claude chats not protected: {e}",
+  "Claude : champ de saisie illisible, touche ignorée par prudence": "Claude: input field unreadable, key ignored to be safe",
+  "Claude : message pas envoyé ; cliquer dans le champ, puis recommencer": "Claude: message not sent; click in the field, then try again",
+  "Claude : bouton d'envoi introuvable, message pas envoyé": "Claude: send button not found, message not sent",
+  "Discussion Claude : message anonymisé puis envoyé": "Claude chat: message anonymized, then sent",
+  "Discussion Claude, message pas envoyé : {e}": "Claude chat, message not sent: {e}",
+  "Discussion Claude": "Claude chat",
+  "champ illisible": "unreadable field",
+  "le texte anonymisé n'a pas remplacé l'original": "the anonymized text did not replace the original",
+  "Collage dans Claude": "Paste into Claude",
+  "Collage dans Claude refusé : {e}": "Paste into Claude refused: {e}",
+  "Discussion Claude : collage anonymisé": "Claude chat: paste anonymized",
+  "fenêtre changée pendant l'anonymisation": "window changed during anonymization"
 }

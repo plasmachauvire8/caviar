@@ -577,6 +577,10 @@ impl App {
         if g.messages_only {
             note(ui, tr("Les consignes partent en clair, CLAUDE.md compris : dossier de travail, nom d'utilisateur, état git."), t.warn);
         }
+        switch(ui, t, &mut g.discussions, tr("Anonymiser aussi les discussions de l'application Claude, à l'envoi"));
+        if g.discussions {
+            note(ui, tr("Textes tapés ou collés seulement : fichiers joints, images et dictée vocale partent tels quels. Réponses affichées avec les remplaçants : Ctrl+Alt+R sur une sélection."), t.muted);
+        }
         switch(ui, t, &mut g.allow_binary, tr("Laisser passer images et fichiers, sans les examiner"));
         ui.add_space(4.0);
         folder_list(ui, tr("Projets à anonymiser"), tr("Un dossier par ligne ; vide : tous les projets"), &mut g.projects);

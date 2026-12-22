@@ -137,6 +137,8 @@ pub struct GatewaySettings {
     /// N'anonymiser que les messages et les résultats d'outils ; consignes, définitions d'outils
     /// et commandes restent telles quelles.
     pub messages_only: bool,
+    /// Anonymiser les messages des discussions de l'application de bureau Claude, à l'envoi.
+    pub discussions: bool,
     /// Dossiers de projet dont les requêtes sont anonymisées ; vide : toutes.
     pub projects: Vec<String>,
     /// Dossiers de projet laissés tels quels, même sous un dossier de `projects`.
@@ -145,7 +147,7 @@ pub struct GatewaySettings {
 
 impl Default for GatewaySettings {
     fn default() -> Self {
-        Self { enabled: false, port: 8484, strict: false, allow_binary: false, messages_only: true, projects: vec![], excluded_projects: vec![] }
+        Self { enabled: false, port: 8484, strict: false, allow_binary: false, messages_only: true, discussions: true, projects: vec![], excluded_projects: vec![] }
     }
 }
 
