@@ -13,7 +13,9 @@ use crate::model::{AiEngine, AiSettings};
 use std::path::PathBuf;
 use crate::trf;
 use serde_json::{json, Value};
+use regex::Regex;
 use std::collections::HashSet;
+use std::sync::LazyLock;
 use std::time::Duration;
 use ureq::tls::{RootCerts, TlsConfig};
 use ureq::Agent;
@@ -333,7 +335,59 @@ pub fn add_keywords(found: &[Found], text: &str, keywords: &mut Vec<Keyword>) ->
         };
         keywords.push(Keyword { find: f.value.clone(), replace, on: true });
     }
+    for part in name_parts(text, keywords) {
+        let replace = loop {
+            counters[0] += 1;
+            let t = token(0).replace("{n}", &format!("{:02}", counters[0]));
+            if !text.contains(&t) && !keywords.iter().any(|k| k.replace == t || k.find == t) {
+                break t;
+            }
+        };
+        keywords.push(Keyword { find: part, replace, on: true });
+    }
     keywords.len() - before
+}
+
+/// Mots d'un nom complet qui ne désignent personne à eux seuls.
+const NOT_NAMES: &[&str] = &[
+    "mme", "mlle", "monsieur", "madame", "mademoiselle", "mrs", "miss", "docteur", "maître", "van", "von", "der", "den", "des", "del",
+    "della", "les", "saint", "sainte",
+];
+
+/// Prénoms et noms des personnes déjà connues, employés seuls dans le texte (« Mme VANTERPOOL »
+/// après « Héloïse Vanterpool ») : le modèle ne les signale pas toujours. Écrits comme dans le
+/// texte ; sans majuscule, c'est un mot courant (« pierre », « rose »).
+fn name_parts(text: &str, keywords: &[Keyword]) -> Vec<String> {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+").unwrap());
+    let person = token(0).trim_end_matches("{n}");
+    let full = |k: &&Keyword| k.on && k.replace.starts_with(person) && k.find.split_whitespace().nth(1).is_some();
+    let words: HashSet<String> = WORD.find_iter(text).map(|m| m.as_str().to_lowercase()).collect();
+    let present = |p: &str| WORD.find(p).is_some_and(|m| words.contains(&m.as_str().to_lowercase()));
+    let capital = |s: &str| s.starts_with(char::is_uppercase);
+    let mut known: HashSet<String> = keywords.iter().flat_map(|k| [k.find.to_lowercase(), k.replace.to_lowercase()]).collect();
+    // Places des noms complets : une partie n'y est pas seule.
+    let mut inside: Option<Vec<std::ops::Range<usize>>> = None;
+    let find = |v: &str| Regex::new(&format!(r"(?i)\b{}\b", regex::escape(v))).ok();
+    let mut out = vec![];
+    for k in keywords.iter().filter(full) {
+        for part in k.find.split_whitespace().map(|p| p.trim_matches(|c: char| !c.is_alphanumeric())) {
+            let low = part.to_lowercase();
+            if !usable(part) || !capital(part) || NOT_NAMES.contains(&low.as_str()) || known.contains(&low) || !present(part) {
+                continue;
+            }
+            let inside = inside.get_or_insert_with(|| {
+                let names = keywords.iter().filter(full).filter(|k| present(&k.find)).filter_map(|k| find(&k.find));
+                names.flat_map(|rx| rx.find_iter(text).map(|m| m.range()).collect::<Vec<_>>()).collect()
+            });
+            let Some(rx) = find(part) else { continue };
+            let alone = rx.find_iter(text).find(|m| capital(m.as_str()) && !inside.iter().any(|r| r.start <= m.start() && m.end() <= r.end));
+            if let Some(m) = alone {
+                known.insert(low);
+                out.push(m.as_str().to_owned());
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -358,6 +412,16 @@ mod tests {
         for bad in ["http://127.0.0.1:1@exemple.fr:80", "ftp://exemple.fr", "exemple.fr:80", "http://", "https://a.fr/?x=1"] {
             assert!(check_url(bad, true).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_known_person_is_found_by_one_name() {
+        let k = |f: &str, r: &str| Keyword { find: f.into(), replace: r.into(), on: true };
+        let persons = [k("Héloïse Vanterpool", "PERSONNE_01"), k("Rose Van Aken", "PERSONNE_02"), k("Brasserie Kervadec", "ORGANISATION_01")];
+        let parts = |t: &str| name_parts(t, &persons);
+        assert_eq!(parts("De : Héloïse Vanterpool\nMme VANTERPOOL, Vanterpool"), ["VANTERPOOL"]);
+        assert_eq!(parts("Héloïse a appelé"), ["Héloïse"], "nom connu d'un texte précédent");
+        assert!(parts("Héloïse Vanterpool, une rose, le Van, la Brasserie, Vanterpoolien").is_empty());
     }
 
     #[test]

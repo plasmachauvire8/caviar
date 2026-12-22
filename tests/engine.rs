@@ -78,6 +78,13 @@ fn ip_rules() {
     assert_eq!(w[1].rsplit_once('.').unwrap().0, w[3].rsplit_once('.').unwrap().0, "même réseau");
     assert_ne!(w[5], "9.9.9.9");
     assert_eq!(&w[7..], ["127.0.0.1", "e", "255.255.255.255", "f", "1.2.3.4.5.6", "g", "v1.2.3.4", "h", "300.1.1.1"]);
+    // Version d'un logiciel ; une adresse après son nom reste une adresse.
+    for t in ["srv nginx 2.14.3.1: client", "Server: nginx/1.2.3.4"] {
+        assert_eq!(f.go(t).text, t);
+    }
+    for t in ["nginx 91.170.44.203", "nginx 10.0.0.5", "mynginx 2.14.3.1", "client 2.14.3.1"] {
+        assert_ne!(f.go(t).text, t);
+    }
     f.opt.ip_private = false;
     assert_eq!(f.go("10.1.1.1").text, "10.1.1.1");
 }
@@ -121,6 +128,9 @@ fn every_builtin_detects() {
         ("iban", "FR14 2004 1010 0505 0001 3M02 606"),
         ("rib", "20041 01005 0500013M026 06"),
         ("card", "4111 1111 1111 1111"),
+        ("nir", "x;291067510804227;y"),
+        ("nir", "2 91 06 75 108 042 27"),
+        ("nir", "1 85 05 2A 004 123 56"),
     ];
     let only = |id: &str| {
         let mut f = Fix::new();
@@ -136,6 +146,7 @@ fn every_builtin_detects() {
     }
     let refused = [
         ("card", "4111 1111 1111 1112"),
+        ("nir", "291067510804228"),
         ("iban", "FR14 2004 1010 0505 0001 3M02 607"),
         ("user", "user=root"),
         ("ipv6", "10:02:11"),

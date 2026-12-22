@@ -447,10 +447,14 @@ impl Proxy {
             let mut all: Vec<Keyword> = config.rules.keywords.iter().chain(keywords.iter()).cloned().collect();
             let before = all.len();
             added += crate::ia::add_keywords(&found, &text, &mut all);
-            keywords.extend(all.drain(before..));
+            keywords.extend(all.drain(before..).filter(|k| !config.rules.exclusions.contains(&low(&k.find))));
             seen.insert(h);
         }
-        Ok((keywords.clone(), added))
+        // Les plus longs d'abord : un nom de famille déjà connu ne doit pas couper un nom complet
+        // trouvé plus tard, dont le prénom resterait en clair.
+        let mut found = keywords.clone();
+        found.sort_by_key(|k| std::cmp::Reverse(k.find.len()));
+        Ok((found, added))
     }
 
     fn answer(&self, request: Request, response: ureq::http::Response<ureq::Body>, rules: Option<&Rules>, source: Option<&str>) {

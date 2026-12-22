@@ -8,6 +8,7 @@ pub enum Check {
     Card,
     Iban,
     Rib,
+    Nir,
     Account,
     Ipv6,
     Mac,
@@ -26,6 +27,7 @@ impl Check {
             Check::Card => card(s),
             Check::Iban => iban(s),
             Check::Rib => rib(s),
+            Check::Nir => nir(s),
             Check::Account => !SYSTEM_ACCOUNTS.contains(&s.to_lowercase().as_str()),
             Check::Ipv6 => s
                 .split('%')
@@ -69,6 +71,16 @@ fn iban(s: &str) -> bool {
         _ => (r * 100 + u32::from(b - b'A') + 10) % 97,
     });
     rem == 1
+}
+
+/// Numéro de sécurité sociale français : clé = 97 - (13 premiers chiffres) mod 97. Les
+/// départements corses 2A et 2B y comptent pour 19 et 18.
+fn nir(s: &str) -> bool {
+    let c = String::from_utf8(compact(s)).unwrap_or_default().replacen("2A", "19", 1).replacen("2B", "18", 1);
+    match (c.len() == 15).then(|| c.parse::<u64>()) {
+        Some(Ok(n)) => 97 - (n / 100) % 97 == n % 100,
+        _ => false,
+    }
 }
 
 /// RIB français : clé = 97 - (89 banque + 15 guichet + 3 compte) mod 97.

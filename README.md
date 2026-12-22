@@ -23,7 +23,7 @@ To uninstall, delete `Caviar.exe` and the `%APPDATA%\Caviar` folder.
 
 - **Consistent, reversible replacements**: `srv-db01` always becomes `SRV_01`. Paste the reply on the right and the real values come back on the left.
 - **IPv4 addresses**: a private address stays private, a public one stays public, and two machines on the same network stay on the same network.
-- **14 detections**: email, URL, secret, IPv6, MAC, SID, user folder, server, user name, domain, phone number, IBAN, French bank account, payment card. Add your own regular expressions.
+- **15 detections**: email, URL, secret, IPv6, MAC, SID, user folder, server, user name, domain, phone number, IBAN, French bank account, payment card, French social security number. Add your own regular expressions.
 - **To review**: items left as is that look like names are flagged.
 - **Compare**: two texts side by side, linked blocks, changed words highlighted, copy a block from one side to the other.
 - **Multiple cursors**: middle button + drag, or `Alt` + click.

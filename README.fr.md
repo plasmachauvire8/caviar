@@ -23,7 +23,7 @@ Pour désinstaller, supprimer `Caviar.exe` et le dossier `%APPDATA%\Caviar`.
 
 - **Remplacements cohérents et réversibles** : `srv-db01` devient toujours `SRV_01`. La réponse collée à droite retrouve ses vraies valeurs à gauche.
 - **Adresses IPv4** : une adresse privée reste privée, une publique reste publique, et deux machines du même réseau le restent.
-- **14 détections** : email, URL, secret, IPv6, MAC, SID, dossier utilisateur, serveur, compte, domaine, téléphone, IBAN, RIB, carte bancaire. Vos propres expressions régulières s'y ajoutent.
+- **15 détections** : email, URL, secret, IPv6, MAC, SID, dossier utilisateur, serveur, compte, domaine, téléphone, IBAN, RIB, carte bancaire, numéro de sécurité sociale. Vos propres expressions régulières s'y ajoutent.
 - **À vérifier** : les éléments restés en clair qui ressemblent à des noms sont signalés.
 - **Comparaison** : deux textes côte à côte, blocs reliés, mots changés surlignés, recopie d'un bloc d'un côté à l'autre.
 - **Édition à plusieurs curseurs** : bouton du milieu + glisser, ou `Alt` + clic.

@@ -167,6 +167,23 @@ static VERSION_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// Logiciel suivi de sa version, sans le mot « version » : « nginx 2.14.3.1 », « nginx/1.2.3.4 ».
+/// Admis seulement si le premier nombre a un chiffre (`is_version`) : « nginx 91.170.44.203 »
+/// reste une adresse.
+static PRODUCT_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(?<![\w.-])(?:nginx|apache2?|httpd|tomcat|iis|haproxy|varnish|squid|traefik|openssl|openssh|openvpn|php|python|perl|ruby|java|node(?:js)?|mysql|mariadb|postgres(?:ql)?|redis|mongodb|elasticsearch|docker|kubernetes|splunk|grafana|jenkins|gitlab|wordpress|curl|wget)[ /_-]$",
+    )
+    .unwrap()
+});
+
+/// Numéro de version à quatre nombres, d'après ce qui le précède.
+fn is_version(text: &str, r: &Range<usize>) -> bool {
+    let before = tail(text, r.start, 24);
+    let small = text[r.clone()].find('.') == Some(1);
+    VERSION_BEFORE.is_match(before).unwrap_or(false) || small && PRODUCT_BEFORE.is_match(before).unwrap_or(false)
+}
+
 /// Fin du texte précédant `pos`, limitée à `n` octets environ.
 fn tail(text: &str, pos: usize, n: usize) -> &str {
     let mut s = pos.saturating_sub(n);
@@ -254,7 +271,7 @@ pub fn anonymize(text: &str, req: &Request, map: &mut Mapping) -> Output {
             let addr = &text[r.clone()];
             if req.exclusions.contains(addr)
                 || tokens::overlaps(&known, &r)
-                || VERSION_BEFORE.is_match(tail(text, r.start, 24)).unwrap_or(false)
+                || is_version(text, &r)
             {
                 continue;
             }
