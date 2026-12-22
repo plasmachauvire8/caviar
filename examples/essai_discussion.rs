@@ -123,7 +123,7 @@ fn main() {
     let edge = edge.iter().find(|e| std::path::Path::new(e).exists()).expect("Edge absent");
     let profile = std::env::temp_dir().join(format!("caviar-essai-{}", std::process::id()));
     let browser = std::process::Command::new(edge)
-        .args([&format!("--app=http://127.0.0.1:{port}/"), &format!("--user-data-dir={}", profile.display()), "--no-first-run", "--log-level=3", "--window-size=700,500"])
+        .args([&format!("--app=http://127.0.0.1:{port}/"), &format!("--user-data-dir={}", profile.display()), "--guest", "--no-first-run", "--log-level=3", "--window-size=700,500"])
         .spawn()
         .unwrap();
     *BROWSER.lock().unwrap() = Some(browser);
@@ -169,7 +169,13 @@ fn main() {
             let pt = windows_sys::Win32::Foundation::POINT { x: r.left + x, y: r.top + y };
             let under = wm::GetAncestor(wm::WindowFromPoint(pt), wm::GA_ROOT);
             if view.is_null() || under != window {
-                println!("RATÉ bouton recouvert par {} (vue : {})", owner(under), !view.is_null());
+                let (mut class, mut over, mut whole) = ([0u16; 64], std::mem::zeroed(), std::mem::zeroed());
+                let n = wm::GetClassNameW(under, class.as_mut_ptr(), 64);
+                wm::GetWindowRect(under, &mut over);
+                wm::GetWindowRect(window, &mut whole);
+                let show = |r: windows_sys::Win32::Foundation::RECT| (r.left, r.top, r.right, r.bottom);
+                let class = String::from_utf16_lossy(&class[..n as usize]);
+                println!("RATÉ bouton recouvert par {} {class} {:?} ; page {:?}, vue {:?}, point {:?}", owner(under), show(over), show(whole), show(r), (pt.x, pt.y));
                 return;
             }
             wm::SetCursorPos(pt.x, pt.y);
