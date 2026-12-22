@@ -57,14 +57,18 @@ impl Proxy {
             "UserPromptSubmit" => {
                 let prompt = input["prompt"].as_str().unwrap_or("");
                 // Déjà passé par Caviar : restauré puis anonymisé, il redonne le même texte.
-                let again = match self.protect_text(&self.restore_text(prompt), "hook UserPromptSubmit") {
-                    Ok(t) => t,
+                let mut again = Value::String(self.restore_text(prompt));
+                let parts = match self.protect(&mut again, "hook UserPromptSubmit") {
+                    Ok(p) => p,
                     Err(e) => return failed(e),
                 };
-                if again == prompt {
+                let again = again.as_str().unwrap_or_default();
+                let passed = again == prompt;
+                self.note(if passed { tr("Message") } else { tr("Message bloqué") }, true, parts);
+                if passed {
                     return json!({});
                 }
-                let copied = self.clipboard.load(std::sync::atomic::Ordering::Relaxed) && crate::clipboard::copy(&again).is_some();
+                let copied = self.clipboard.load(std::sync::atomic::Ordering::Relaxed) && crate::clipboard::copy(again).is_some();
                 let reason = match copied {
                     true => tr("Caviar : message non anonymisé, pas envoyé. Sa version anonymisée est dans le presse-papiers : coller (Ctrl+V) puis envoyer. Ctrl+Alt+A anonymise le champ avant l'envoi."),
                     false => tr("Caviar : message non anonymisé, pas envoyé. Ctrl+Alt+A dans le champ l'anonymise avant l'envoi."),
@@ -78,7 +82,8 @@ impl Proxy {
                     return json!({});
                 }
                 let mut tool_input = input["tool_input"].clone();
-                self.restore(&mut tool_input);
+                let parts = self.restore(&mut tool_input);
+                self.note(tool, false, parts);
                 if tool_input == input["tool_input"] {
                     return json!({});
                 }
@@ -86,9 +91,10 @@ impl Proxy {
             }
             "PostToolUse" => {
                 let mut out = input["tool_response"].clone();
-                let label = format!("hook {}", input["tool_name"].as_str().unwrap_or("?"));
-                if let Err(e) = self.protect(&mut out, &label) {
-                    return failed(e);
+                let tool = input["tool_name"].as_str().unwrap_or("?");
+                match self.protect(&mut out, &format!("hook {tool}")) {
+                    Ok(parts) => self.note(tool, true, parts),
+                    Err(e) => return failed(e),
                 }
                 if out == input["tool_response"] {
                     return json!({});

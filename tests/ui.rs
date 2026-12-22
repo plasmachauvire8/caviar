@@ -277,6 +277,29 @@ fn reusing_a_history_item_adds_no_entry() {
 }
 
 #[test]
+fn an_ai_exchange_opens_before_and_after() {
+    use caviar::proxy::journal::Part;
+    let mut b = Bench::new("exchanges");
+    let part = |x: &str, y: &str| vec![Part { before: x.into(), after: y.into(), count: 1 }];
+    b.app.journal().add("Read", true, part("user=marie", "user=USER_01"));
+    b.app.journal().add("Bash", false, part("echo USER_01", "echo marie"));
+    b.app.show_exchanges();
+    b.settle();
+    b.click(pos2(140.0, 160.0)); // première ligne : le plus récent
+    assert_eq!(b.app.mode, Mode::Compare);
+    assert_eq!(b.app.comparison().0, &["echo USER_01".to_owned(), "echo marie".to_owned()]);
+    b.click(pos2(140.0, 215.0)); // le panneau reste là : l'échange suivant s'ouvre aussi
+    assert_eq!(b.app.comparison().0, &["user=marie".to_owned(), "user=USER_01".to_owned()]);
+    // Coffre fermé : rien à voir ni à ouvrir.
+    b.app.set_pin("", "123456").unwrap();
+    let ctx = b.ctx.clone();
+    b.app.lock(&ctx);
+    assert!(b.app.is_locked());
+    b.settle();
+    assert!(b.app.comparison().0.iter().all(String::is_empty));
+}
+
+#[test]
 fn search_counts_steps_and_closes_in_both_modes() {
     let mut b = Bench::new("find");
     b.app.set_text(Side::Left, "user=marie\n".to_owned() + &"ligne\n".repeat(200) + "Marie from 10.1.2.3", None);

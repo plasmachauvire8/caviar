@@ -4,9 +4,11 @@
 pub mod cli;
 pub mod body;
 pub mod hook;
+pub mod journal;
 mod stream;
 
 use body::Rules;
+use journal::{Journal, Part};
 use crate::engine::{Keyword, Mapping};
 use crate::gateway::Control;
 use crate::lang::tr;
@@ -92,6 +94,8 @@ pub struct Proxy {
     pub models: Arc<crate::ia::Shared>,
     /// Journal : (erreur ?, ligne). Ni contenu ni valeur n'y figure.
     pub log: Box<dyn Fn(bool, String) + Send + Sync>,
+    /// Historique des échanges ; absent en ligne de commande, où rien ne l'afficherait.
+    pub journal: Option<Arc<Journal>>,
     /// Message bloqué par le hook : mettre sa version anonymisée dans le presse-papiers.
     pub clipboard: std::sync::atomic::AtomicBool,
 }
@@ -106,6 +110,7 @@ impl Proxy {
             ai: Mutex::default(),
             models: Arc::default(),
             log: Box::new(|error, line| eprintln!("{}{line}", if error { "caviar : " } else { "" })),
+            journal: None,
             clipboard: std::sync::atomic::AtomicBool::new(true),
         }
     }
@@ -269,8 +274,11 @@ impl Proxy {
                 None
             }
             true if method == Method::Post => match self.anonymize(&config, &raw, path) {
-                Ok((b, rules)) => {
+                Ok((b, rules, parts)) => {
                     raw = b;
+                    if let Some(j) = &self.journal {
+                        j.request(path, parts);
+                    }
                     Some(rules)
                 }
                 Err((status, e)) => return refuse(&self.log, request, status, &e),
@@ -294,22 +302,30 @@ impl Proxy {
             Ok(Err(e)) => return refuse(&self.log, request, 502, &trf!("fournisseur injoignable : {e}", e = e)),
             Err(e) => return refuse(&self.log, request, 400, &e.to_string()),
         };
-        self.answer(request, response, rules.as_deref());
+        // Une liste de modèles (GET) n'est pas un échange avec le modèle.
+        let source = (method == Method::Post).then_some(path);
+        self.answer(request, response, rules.as_deref(), source);
     }
 
     /// Rend la requête anonymisée et les règles appliquées, qui serviront au retour.
-    fn anonymize(&self, config: &Config, raw: &[u8], path: &str) -> Result<(Vec<u8>, Arc<Rules>), (u16, String)> {
+    fn anonymize(&self, config: &Config, raw: &[u8], path: &str) -> Result<(Vec<u8>, Arc<Rules>, Vec<Part>), (u16, String)> {
         let mut body: Value = serde_json::from_slice(raw)
             .ok()
             .filter(Value::is_object)
             .ok_or_else(|| (400, tr("requête illisible : rien n'est transmis").to_owned()))?;
-        let rules = self.anonymize_body(config, &mut body, path, config.allow_binary)?;
-        Ok((body.to_string().into_bytes(), rules))
+        let (rules, parts) = self.anonymize_body(config, &mut body, path, config.allow_binary)?;
+        Ok((body.to_string().into_bytes(), rules, parts))
     }
 
     /// Anonymise un corps de requête sur place ; rend les règles appliquées, qui serviront
-    /// au retour. `path` : libellé du journal.
-    fn anonymize_body(&self, config: &Config, body: &mut Value, path: &str, allow_binary: bool) -> Result<Arc<Rules>, (u16, String)> {
+    /// au retour, et les textes traités. `path` : libellé du journal.
+    fn anonymize_body(
+        &self,
+        config: &Config,
+        body: &mut Value,
+        path: &str,
+        allow_binary: bool,
+    ) -> Result<(Arc<Rules>, Vec<Part>), (u16, String)> {
         let (found, added) = self.analyze(config, body)?;
         let rules = match found.is_empty() {
             true => Cow::Borrowed(&config.rules),
@@ -320,7 +336,7 @@ impl Proxy {
             }
         };
         let mut map = self.mapping.lock().unwrap_or_else(PoisonError::into_inner);
-        let n = rules.anonymize(body, &mut map, allow_binary).map_err(|e| (400, e))?;
+        let (n, parts) = rules.anonymize(body, &mut map, allow_binary).map_err(|e| (400, e))?;
         if let Some(p) = &self.mapping_file {
             vault::save_mapping(p, &map).map_err(|e| (500, e))?;
         }
@@ -330,7 +346,7 @@ impl Proxy {
             line += &format!(", {}", crate::lang::count(added, "nom trouvé par l'IA", "noms trouvés par l'IA"));
         }
         (self.log)(false, line);
-        Ok(Arc::new(rules.into_owned()))
+        Ok((Arc::new(rules.into_owned()), parts))
     }
 
     /// Règles du moment pour restaurer : celles de Caviar et les noms trouvés par l'IA.
@@ -341,23 +357,30 @@ impl Proxy {
     }
 
     /// Anonymise toutes les chaînes d'une valeur (texte, résultat d'outil…), avec les
-    /// correspondances de la passerelle : mêmes remplaçants partout.
-    pub fn protect(&self, value: &mut Value, label: &str) -> Result<(), String> {
+    /// correspondances de la passerelle : mêmes remplaçants partout. Rend les textes traités.
+    pub fn protect(&self, value: &mut Value, label: &str) -> Result<Vec<Part>, String> {
         let config = self.config();
         if !config.ready {
             return Err(tr("passerelle pas prête : ouvrir le coffre de Caviar").into());
         }
         let mut body = json!({ "messages": [{ "role": "user", "content": value.take() }] });
-        let done = self.anonymize_body(&config, &mut body, label, true).map(drop).map_err(|(_, e)| e);
+        let done = self.anonymize_body(&config, &mut body, label, true).map(|(_, parts)| parts).map_err(|(_, e)| e);
         *value = body["messages"][0]["content"].take();
         done
     }
 
-    /// Restaure toutes les chaînes d'une valeur.
-    pub fn restore(&self, value: &mut Value) {
+    /// Ajoute à l'historique un échange qui ne passe pas par la passerelle (hook, raccourci).
+    pub fn note(&self, source: &str, to_model: bool, parts: Vec<Part>) {
+        if let Some(j) = &self.journal {
+            j.add(source, to_model, parts);
+        }
+    }
+
+    /// Restaure toutes les chaînes d'une valeur ; rend les textes traités.
+    pub fn restore(&self, value: &mut Value) -> Vec<Part> {
         let rules = self.current_rules(&self.config());
         let map = self.mapping.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        rules.restore(value, &map);
+        rules.restore(value, &map)
     }
 
     pub fn protect_text(&self, text: &str, label: &str) -> Result<String, String> {
@@ -408,7 +431,7 @@ impl Proxy {
         Ok((keywords.clone(), added))
     }
 
-    fn answer(&self, request: Request, response: ureq::http::Response<ureq::Body>, rules: Option<&Rules>) {
+    fn answer(&self, request: Request, response: ureq::http::Response<ureq::Body>, rules: Option<&Rules>, source: Option<&str>) {
         let status = response.status().as_u16();
         let headers: Vec<(String, String)> = response
             .headers()
@@ -416,6 +439,11 @@ impl Proxy {
             .filter(|(n, _)| !HOP.contains(&n.as_str()))
             .filter_map(|(n, v)| Some((n.as_str().to_owned(), v.to_str().ok()?.to_owned())))
             .collect();
+        let note = |parts| {
+            if let (Some(j), Some(source)) = (&self.journal, source) {
+                j.response(source, parts);
+            }
+        };
         let streamed = headers.iter().any(|(n, v)| n == "content-type" && v.starts_with("text/event-stream"));
         let body = response.into_body();
         // Une copie : le verrou ne doit pas retenir les autres requêtes pendant le flux.
@@ -424,7 +452,12 @@ impl Proxy {
         if streamed {
             let reader = BufReader::new(body.into_with_config().limit(u64::MAX).reader());
             let done = match rules {
-                Some(rules) => stream_restored(request.into_writer(), status, &headers, reader, rules, &map),
+                Some(rules) => {
+                    let mut restorer = stream::Restorer::new(rules, &map);
+                    let done = stream_restored(request.into_writer(), status, &headers, reader, &mut restorer);
+                    note(restorer.into_parts()); // même interrompu : ce qui est passé est passé
+                    done
+                }
                 None => stream_raw(request.into_writer(), status, &headers, reader),
             };
             if let Err(e) = done {
@@ -439,10 +472,10 @@ impl Proxy {
         let raw = match (rules, serde_json::from_slice::<Value>(&raw)) {
             (None, _) => raw,
             (Some(rules), Ok(mut v)) => {
-                rules.restore(&mut v, &map);
+                note(rules.restore(&mut v, &map));
                 v.to_string().into_bytes()
             }
-            (Some(rules), Err(_)) => rules.restore_text(&String::from_utf8_lossy(&raw), &map).into_bytes(),
+            (Some(rules), Err(_)) => rules.restore_text(&String::from_utf8_lossy(&raw), &map).0.into_bytes(),
         };
         let mut out = Response::from_data(raw).with_status_code(status);
         for (n, v) in headers {
@@ -495,11 +528,9 @@ fn stream_restored(
     status: u16,
     headers: &[(String, String)],
     reader: impl BufRead,
-    rules: &Rules,
-    map: &Mapping,
+    restorer: &mut stream::Restorer,
 ) -> std::io::Result<()> {
     stream_head(&mut w, status, headers)?;
-    let mut restorer = stream::Restorer::new(rules, map);
     let (mut name, mut data) = (None::<String>, String::new());
     for line in reader.lines() {
         let line = line?;

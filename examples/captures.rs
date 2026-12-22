@@ -1,6 +1,7 @@
 //! Captures de l'interface avec des données fictives : `cargo run --example captures -- <dossier> [langue]`
 use caviar::engine::Keyword;
 use caviar::model::{Store, Tone};
+use caviar::proxy::journal::Part;
 use caviar::ui::{App, Mode, Panel, Tool};
 use eframe::egui;
 
@@ -9,7 +10,7 @@ const A: &str = "[service]\nlisten = 0.0.0.0:8080\nworkers = 4\nlegacy_mode = tr
 const B: &str = "[service]\nlisten = 0.0.0.0:8443\nworkers = 4\n\n[log]\nlevel = info\nformat = json\nrotate = daily\nkeep = 14\n";
 
 type Step = (&'static str, fn(&mut App));
-const STEPS: [Step; 10] = [
+const STEPS: [Step; 11] = [
     ("1-ilots-sombre", |a| {
         a.settings_mut().tone = Tone::Sombre;
         a.settings_mut().language = std::env::args().nth(2).unwrap_or_default();
@@ -33,7 +34,17 @@ const STEPS: [Step; 10] = [
         a.mode = Mode::Anonymize;
         (a.panel, a.tool) = (Some(Panel::Mapping), None);
     }),
+    ("6b-echanges-ia", |a| {
+        let part = |x: &str, y: &str| vec![Part { before: x.into(), after: y.into(), count: 2 }];
+        a.journal().add("Message", true, part("Que dit le journal de srv-prod ?", "Que dit le journal de HOST1 ?"));
+        a.journal().add("Bash", false, part("ssh USER_01@HOST1 tail app.log", "ssh jdupont@srv-prod tail app.log"));
+        a.journal().add("Bash", true, part("srv-prod app: user=jdupont\nstatus=200", "HOST1 app: user=USER_01\nstatus=200"));
+        a.show_exchanges();
+        let e = a.journal().list().pop().unwrap();
+        a.view_exchange(&e);
+    }),
     ("7-recherche", |a| {
+        a.mode = Mode::Anonymize;
         a.panel = None;
         a.open_search("srv-prod");
     }),

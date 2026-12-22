@@ -89,6 +89,15 @@ $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 
 **La détection repose sur des motifs : une valeur manquée part en clair.** Ajoutez vos mots sensibles aux mots-clés, allumez l'analyse IA, ou « Remplacer aussi les éléments à vérifier ».
 
+### Historique des échanges
+
+Panneau « Historique », onglet « Échanges IA » : ce qui a transité par la passerelle, les hooks et les raccourcis, dans les deux sens. Un clic montre côte à côte le texte reçu et sa version anonymisée (vers le modèle), ou le texte du modèle et sa version restaurée.
+
+- Un outil renvoie toute la conversation à chaque tour : seuls les textes nouveaux sont notés. Les définitions d'outils ne le sont pas.
+- Ce qui passe tel quel (passerelle éteinte, autre projet) n'y figure pas.
+- En mémoire seulement, 200 échanges au plus, perdus quand Caviar s'arrête ; masqués tant que le coffre est fermé.
+- Application de bureau : les réponses affichées ne passent pas par Caviar, seules les entrées des outils locaux apparaissent dans le sens du retour.
+
 Sans l'interface : `caviar-cli proxy --lists listes.json [--ai]`.
 
 ### Application de bureau Claude : protection par projet

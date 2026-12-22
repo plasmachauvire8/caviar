@@ -14,6 +14,7 @@ use crate::diff::Diff;
 use crate::engine::{self, suspects::Suspect, Keyword, Kind, Mapping, Output, Request, Row};
 use crate::lang::{self, count, tr};
 use crate::trf;
+use crate::proxy::journal::{Exchange, Journal};
 use crate::model::{Loaded, Protection, Settings, Store, Workspace};
 use compare::Compare;
 use editor::{Editor, EditorOut, Look, Mark, MenuAction, Paint};
@@ -167,6 +168,10 @@ pub struct App {
     pub(crate) starts_with_windows: bool,
     /// Modèle d'IA chargé une fois, pour l'interface comme pour la passerelle.
     models: std::sync::Arc<crate::ia::Shared>,
+    /// Échanges de la passerelle, des hooks et des raccourcis, pour l'historique.
+    journal: std::sync::Arc<Journal>,
+    /// Échange montré dans la comparaison : le panneau reste alors affiché à côté.
+    viewing: Option<u64>,
     settings: Settings,
     saved_settings: Settings,
     workspaces: Vec<Workspace>,
@@ -224,6 +229,11 @@ impl App {
             ai: Ai::default(),
             gateway: Gateway::default(),
             models: Default::default(),
+            journal: {
+                let c = ctx.clone();
+                std::sync::Arc::new(Journal::new(move || c.request_repaint()))
+            },
+            viewing: None,
             tray: None,
             hide_at_start: false,
             starts_with_windows: crate::tray::starts_with_windows(),
@@ -396,7 +406,12 @@ impl App {
         self.status_bar(ctx, &theme);
         self.find_bar(ctx, &theme);
         if self.mode == Mode::Anonymize {
+            self.viewing = None;
+        }
+        if self.shows_panels() {
             self.side_panel(ctx, &theme);
+        }
+        if self.mode == Mode::Anonymize {
             self.tool_window(ctx, &theme);
         }
         let central = Frame::new().fill(theme.back).inner_margin(self.center_margin());
@@ -426,9 +441,29 @@ impl App {
         self.protect_copies(ctx);
     }
 
+    fn shows_panels(&self) -> bool {
+        self.mode == Mode::Anonymize || self.viewing.is_some()
+    }
+
+    /// Montre un échange avant et après, différences surlignées.
+    pub fn view_exchange(&mut self, e: &Exchange) {
+        let names = match e.to_model {
+            true => [tr("Reçu de l'outil"), tr("Anonymisé, pour le modèle")],
+            false => [tr("Reçu du modèle"), tr("Restauré, pour l'outil")],
+        };
+        self.compare.names = names.map(|n| format!("{n} · {}", e.source));
+        self.set_comparison(&e.before, &e.after);
+        (self.mode, self.viewing) = (Mode::Compare, Some(e.id));
+    }
+
+    /// Accès direct pour les tests et les captures.
+    pub fn journal(&self) -> &Journal {
+        &self.journal
+    }
+
     fn center_margin(&self) -> Margin {
         let g = theme::GAP as i8;
-        let rail = self.mode == Mode::Anonymize;
+        let rail = self.shows_panels();
         Margin { left: if rail { 0 } else { g }, right: g, top: 0, bottom: 0 }
     }
 
@@ -537,6 +572,7 @@ impl App {
         self.workspaces.iter_mut().for_each(Workspace::wipe);
         self.workspaces = vec![Workspace::new(crate::model::DEFAULT_NAME)];
         self.compare.wipe();
+        self.viewing = None;
         self.activate(0);
         self.compare.job.generation += 1;
         (self.unsaved, self.history_due, self.saved_settings) = (None, None, self.settings.clone());
@@ -646,7 +682,7 @@ impl App {
                 let _ = tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).send(Done::Gateway(run, error, line));
                 c.request_repaint();
             };
-            match gateway::Gateway::start(port, self.models.clone(), log) {
+            match gateway::Gateway::start(port, self.models.clone(), self.journal.clone(), log) {
                 Ok(g) => {
                     (self.gateway.server, self.gateway.next_sync, self.gateway.synced) = (Some(g), None, false);
                     (self.gateway.status, self.gateway.error) = (trf!("À l'écoute sur {url}", url = crate::tools::base_url(port)), false);
@@ -905,6 +941,9 @@ impl App {
     fn toggle_panel(&mut self, p: Panel) {
         self.last_panel = p;
         self.panel = if self.panel == Some(p) { None } else { Some(p) };
+        if p != Panel::History {
+            self.mode = Mode::Anonymize; // les autres panneaux n'ont de sens que là
+        }
     }
 
     fn dropped_files(&mut self, ctx: &Context) {

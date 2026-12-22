@@ -3,6 +3,7 @@
 //! Un champ inconnu est donc anonymisé plutôt que transmis en clair.
 use crate::engine::{self, detectors::Detector, Keyword, Mapping, Options, Request};
 use crate::lang::tr;
+use crate::proxy::journal::Part;
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -30,36 +31,63 @@ impl Rules {
     }
 
     /// Anonymise une requête. `Err` : elle contient ce qui ne peut pas l'être, ne rien
-    /// envoyer. Rend le nombre de remplacements.
-    pub fn anonymize(&self, body: &mut Value, map: &mut Mapping, allow_binary: bool) -> Result<usize, String> {
+    /// envoyer. Rend le nombre de remplacements et les textes traités, sauf les définitions
+    /// d'outils (longues, sans intérêt pour l'historique).
+    pub fn anonymize(&self, body: &mut Value, map: &mut Mapping, allow_binary: bool) -> Result<(usize, Vec<Part>), String> {
         let req = self.request();
-        let mut n = 0;
+        let (mut n, mut parts) = (0, vec![]);
+        let mut tools = body.get_mut("tools").map(Value::take);
         walk(body, false, allow_binary, &mut |s| {
             let out = engine::anonymize(s, &req, map);
             n += out.spans.len();
-            *s = out.text;
+            let before = std::mem::replace(s, out.text);
+            parts.push(Part { before, after: s.clone(), count: out.spans.len() });
         })?;
-        Ok(n)
+        if let Some(tools) = &mut tools {
+            walk(tools, false, allow_binary, &mut |s| {
+                let out = engine::anonymize(s, &req, map);
+                n += out.spans.len();
+                *s = out.text;
+            })?;
+            body["tools"] = tools.take();
+        }
+        Ok((n, parts))
     }
 
-    pub fn restore(&self, body: &mut Value, map: &Mapping) {
+    /// Rend les textes traités.
+    pub fn restore(&self, body: &mut Value, map: &Mapping) -> Vec<Part> {
+        let mut parts = vec![];
         // Sans refus possible : les contenus binaires sont admis au retour.
-        let _ = walk(body, false, true, &mut |s| *s = self.restore_text(s, map));
+        let _ = walk(body, false, true, &mut |s| self.restore_part(s, map, &mut parts));
+        parts
     }
 
-    pub fn restore_text(&self, text: &str, map: &Mapping) -> String {
-        engine::restore_exact(text, &self.request(), map).text
+    /// Restaure sur place et note le texte dans `parts`.
+    fn restore_part(&self, s: &mut String, map: &Mapping, parts: &mut Vec<Part>) {
+        let out = engine::restore_exact(s, &self.request(), map);
+        let before = std::mem::replace(s, out.text);
+        parts.push(Part { before, after: s.clone(), count: out.spans.len() });
+    }
+
+    /// Texte restauré et nombre de valeurs rétablies.
+    pub fn restore_text(&self, text: &str, map: &Mapping) -> (String, usize) {
+        let out = engine::restore_exact(text, &self.request(), map);
+        (out.text, out.spans.len())
     }
 
     /// Arguments d'un outil : du JSON écrit dans une chaîne, qu'il faut relire pour que les
     /// valeurs contenant des guillemets ou des barres restent correctement échappées.
-    pub fn restore_arguments(&self, json: &str, map: &Mapping) -> String {
+    pub fn restore_arguments(&self, json: &str, map: &Mapping, parts: &mut Vec<Part>) -> String {
         match serde_json::from_str::<Value>(json) {
             Ok(mut v) => {
-                let _ = walk(&mut v, true, true, &mut |s| *s = self.restore_text(s, map));
+                let _ = walk(&mut v, true, true, &mut |s| self.restore_part(s, map, parts));
                 v.to_string()
             }
-            Err(_) => self.restore_text(json, map),
+            Err(_) => {
+                let mut s = json.to_owned();
+                self.restore_part(&mut s, map, parts);
+                s
+            }
         }
     }
 }

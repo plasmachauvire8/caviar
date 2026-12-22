@@ -3,7 +3,7 @@
 use crate::engine::detectors::StoredDetector;
 use crate::engine::{Keyword, Options};
 use crate::model::AiSettings;
-use crate::proxy::{body::Rules, serve, Config, Proxy};
+use crate::proxy::{body::Rules, journal::Journal, serve, Config, Proxy};
 use crate::trf;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -47,6 +47,7 @@ impl Gateway {
     pub fn start(
         port: u16,
         models: Arc<crate::ia::Shared>,
+        journal: Arc<Journal>,
         log: impl Fn(bool, String) + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let server = tiny_http::Server::http(("127.0.0.1", port))
@@ -56,7 +57,7 @@ impl Gateway {
         let mut config = Config::new(rules, false);
         config.ready = false;
         let mut proxy = Proxy::new(config, None);
-        (proxy.models, proxy.log) = (models, Box::new(log));
+        (proxy.models, proxy.journal, proxy.log) = (models, Some(journal), Box::new(log));
         let proxy = Arc::new(proxy);
         let (s, p) = (server.clone(), proxy.clone());
         std::thread::spawn(move || serve(s, p));

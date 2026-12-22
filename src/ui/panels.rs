@@ -17,6 +17,8 @@ pub struct State {
     /// Donner le focus au champ « Remplacer par ».
     focus_replace: bool,
     search: String,
+    /// Historique : échanges avec les outils d'IA plutôt que textes de l'espace.
+    exchanges: bool,
 }
 
 impl State {
@@ -270,7 +272,76 @@ impl App {
         }
     }
 
+    /// Montre les échanges avec les outils d'IA (tests et captures).
+    pub fn show_exchanges(&mut self) {
+        (self.panel, self.panels.exchanges) = (Some(Panel::History), true);
+    }
+
     fn history_panel(&mut self, ui: &mut Ui, t: &Theme) {
+        segmented(ui, t, &mut self.panels.exchanges, &[(false, tr("Textes")), (true, tr("Échanges IA"))]);
+        ui.add_space(4.0);
+        if self.panels.exchanges {
+            self.exchanges(ui, t);
+        } else {
+            self.texts_history(ui, t);
+        }
+    }
+
+    /// Ce qui a transité par la passerelle, les hooks et les raccourcis.
+    fn exchanges(&mut self, ui: &mut Ui, t: &Theme) {
+        // Coffre fermé : ces textes contiennent les vraies valeurs.
+        if self.store.is_locked() {
+            empty(ui, t, tr("Coffre fermé : l'ouvrir pour voir les échanges."));
+            return;
+        }
+        let list = self.journal.list();
+        let n = list.len();
+        let height = (ui.available_height() - 40.0).max(60.0);
+        let (mut view, mut del) = (None, None);
+        ScrollArea::vertical().id_salt("exchanges").auto_shrink(false).max_height(height).show_rows(ui, 56.0, n, |ui, range| {
+            if n == 0 {
+                empty(ui, t, tr("Ce que les outils d'IA envoient et reçoivent à travers Caviar apparaît ici, avant et après. En mémoire seulement."));
+            }
+            for k in range {
+                let e = &list[n - 1 - k]; // le plus récent d'abord
+                let (r, resp) = row(ui, t, self.viewing == Some(e.id), 56.0);
+                let line = |a: f32, b: f32| Rect::from_x_y_ranges(r.left() + 26.0..=r.right() - 28.0, r.top() + a..=r.top() + b);
+                let (glyph, way, color) = match e.to_model {
+                    true => (icon::RIGHT, tr("Vers le modèle"), t.detection.0),
+                    false => (icon::LEFT, tr("Du modèle"), t.ip.0),
+                };
+                ui.painter().text(pos2(r.left() + 13.0, r.top() + 11.0), Align2::CENTER_CENTER, glyph, FontId::new(11.0, icons()), color);
+                elide(ui, line(3.0, 19.0), &format!("{way} · {}", e.source), FontId::proportional(12.0), t.text);
+                let changes = match e.to_model {
+                    true => count(e.count, "remplacement", "remplacements"),
+                    false => count(e.count, "restauration", "restaurations"),
+                };
+                elide(ui, line(19.0, 35.0), &format!("{} · {changes}", ago(e.at)), FontId::proportional(11.5), t.muted);
+                elide(ui, line(35.0, 53.0), e.preview(), mono(11.5), t.muted);
+                if resp.contains_pointer() {
+                    actions(ui, r, |ui| {
+                        if small_icon(ui, t, icon::TRASH, tr("Retirer")).clicked() {
+                            del = Some(e.id);
+                        }
+                    });
+                }
+                if resp.on_hover_text(tr("Comparer avant et après")).clicked() && del.is_none() {
+                    view = Some(e.clone());
+                }
+            }
+        });
+        if n > 0 && ui.button(tr("Vider l'historique")).clicked() {
+            self.journal.clear();
+        }
+        if let Some(id) = del {
+            self.journal.remove(id);
+        }
+        if let Some(e) = view {
+            self.view_exchange(&e);
+        }
+    }
+
+    fn texts_history(&mut self, ui: &mut Ui, t: &Theme) {
         let n = self.workspaces[self.active].history.len();
         let height = (ui.available_height() - 40.0).max(60.0);
         let (mut load, mut del): (Option<HistoryItem>, _) = (None, None);

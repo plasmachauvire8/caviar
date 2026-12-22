@@ -1,6 +1,6 @@
 //! De bout en bout, avec un faux fournisseur sur cette machine.
 use caviar::engine::{detectors, Keyword, Options};
-use caviar::proxy::{body::Rules, check_upstream, serve, Config, Proxy};
+use caviar::proxy::{body::Rules, check_upstream, journal::Journal, serve, Config, Proxy};
 use serde_json::{json, Value};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
@@ -39,7 +39,9 @@ fn setup(kind: &'static str, reply: fn(&str) -> String) -> (String, Receiver<See
         exclusions: Default::default(),
         options: Options { note: false, ..Default::default() },
     };
-    let proxy = Arc::new(Proxy::new(Config::new(rules, false), Some(format!("http://127.0.0.1:{up_port}"))));
+    let mut proxy = Proxy::new(Config::new(rules, false), Some(format!("http://127.0.0.1:{up_port}")));
+    proxy.journal = Some(Arc::new(Journal::new(|| {})));
+    let proxy = Arc::new(proxy);
     let (s, port) = server();
     let p = proxy.clone();
     std::thread::spawn(move || serve(Arc::new(s), p));
@@ -371,4 +373,58 @@ fn hooks_protect_what_the_model_reads() {
     let closed = hook::closed(&read, "fermé");
     assert_eq!(closed["hookSpecificOutput"]["updatedToolOutput"]["file"]["content"], "[fermé]");
     assert_eq!(hook::closed(&bash, "fermé")["hookSpecificOutput"]["permissionDecision"], "deny");
+}
+
+/// (vers le modèle, avant, après) de chaque échange noté.
+fn exchanges(proxy: &Proxy) -> Vec<(bool, String, String)> {
+    proxy.journal.as_ref().unwrap().list().iter().map(|e| (e.to_model, e.before.clone(), e.after.clone())).collect()
+}
+
+/// La réponse finit d'être notée juste après son envoi : attendre le nombre voulu.
+fn wait_exchanges(proxy: &Proxy, n: usize) -> Vec<(bool, String, String)> {
+    for _ in 0..200 {
+        if exchanges(proxy).len() >= n {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    exchanges(proxy)
+}
+
+#[test]
+fn the_journal_shows_both_directions_once() {
+    const TEXT: &str = "Contacter jean@acme.fr puis acme, vite";
+    let (url, seen, proxy) = setup("text/event-stream", anthropic_stream);
+    let first = json!({ "role": "user", "content": TEXT });
+    let tools = json!([{ "name": "run", "description": "outil acme" }]);
+    post(&format!("{url}/v1/messages"), &json!({ "tools": tools, "messages": [first] }));
+    let sent: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+    assert_eq!(sent["tools"][0]["description"], "outil Client Un", "définitions d'outils anonymisées, mais pas notées");
+    let masked = sent["messages"][0]["content"].as_str().unwrap().to_owned();
+    let got = wait_exchanges(&proxy, 2);
+    assert_eq!(got[0], (true, TEXT.into(), masked.clone()));
+    // Le texte, puis l'argument de l'outil appelé.
+    assert_eq!(got[1], (false, format!("{masked}\n\n{masked}"), format!("{TEXT}\n\n{TEXT}")));
+
+    // Au tour suivant, la conversation renvoyée n'est pas notée de nouveau.
+    let answer = json!({ "role": "assistant", "content": [{ "type": "text", "text": TEXT }] });
+    let next = json!({ "role": "user", "content": "et marie@acme.fr ?" });
+    post(&format!("{url}/v1/messages"), &json!({ "tools": tools, "messages": [first, answer, next] }));
+    let got = wait_exchanges(&proxy, 4);
+    assert_eq!((got.len(), got[2].1.as_str()), (4, "et marie@acme.fr ?"));
+    assert!(!got[2].2.contains("acme"), "{}", got[2].2);
+}
+
+#[test]
+fn hooks_are_in_the_journal() {
+    let (_url, _seen, proxy) = setup("application/json", echo);
+    proxy.clipboard.store(false, std::sync::atomic::Ordering::Relaxed);
+    proxy.hook_answer(&json!({ "hook_event_name": "UserPromptSubmit", "prompt": "Écris à acme" }));
+    proxy.hook_answer(&json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "ping Client Un" } }));
+    proxy.hook_answer(&json!({ "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": { "stdout": "acme ok" } }));
+    let s = |b, x: &str, y: &str| (b, x.to_owned(), y.to_owned());
+    let want = [s(true, "Écris à acme", "Écris à Client Un"), s(false, "ping Client Un", "ping acme"), s(true, "acme ok", "Client Un ok")];
+    assert_eq!(exchanges(&proxy), want);
+    let sources: Vec<_> = proxy.journal.as_ref().unwrap().list().iter().map(|e| e.source.clone()).collect();
+    assert_eq!(sources, ["Message bloqué", "Bash", "Bash"]);
 }

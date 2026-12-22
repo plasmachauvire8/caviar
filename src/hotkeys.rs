@@ -5,6 +5,7 @@
 //! Mêmes correspondances que la passerelle et les hooks : mêmes remplaçants partout.
 use crate::lang::tr;
 use crate::{clipboard, gateway};
+use serde_json::Value;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse as km;
@@ -93,7 +94,11 @@ fn anonymize_field() -> Result<String, String> {
     let saved = clipboard::paste();
     let text = copy_selection(true).ok_or_else(|| tr("rien à anonymiser dans ce champ").to_owned())?;
     // Déjà anonymisé en partie : restauré d'abord, pour garder les mêmes remplaçants.
-    let done = proxy.protect_text(&proxy.restore_text(&text), "Ctrl+Alt+A");
+    let mut value = Value::String(proxy.restore_text(&text));
+    let done = proxy.protect(&mut value, "Ctrl+Alt+A").map(|parts| {
+        proxy.note("Ctrl+Alt+A", true, parts);
+        value.as_str().unwrap_or_default().to_owned()
+    });
     let result = match done {
         Ok(anonymized) if anonymized == text => Ok(tr("Rien à anonymiser dans ce champ").to_owned()),
         Ok(anonymized) => {
@@ -115,6 +120,8 @@ fn restore_selection() -> Result<String, String> {
     let proxy = gateway::active().ok_or_else(|| tr("passerelle arrêtée : restauration impossible").to_owned())?;
     wait_for_release();
     let text = copy_selection(false).ok_or_else(|| tr("aucun texte sélectionné").to_owned())?;
-    clipboard::copy(&proxy.restore_text(&text)).ok_or_else(|| tr("presse-papiers occupé").to_owned())?;
+    let mut value = Value::String(text);
+    proxy.note("Ctrl+Alt+R", false, proxy.restore(&mut value));
+    clipboard::copy(value.as_str().unwrap_or_default()).ok_or_else(|| tr("presse-papiers occupé").to_owned())?;
     Ok(tr("Texte restauré copié").to_owned())
 }

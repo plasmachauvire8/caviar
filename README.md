@@ -89,6 +89,15 @@ $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 
 **Detection relies on patterns: a missed value leaves in clear.** Add your sensitive words to the keywords, turn on the AI analysis, or « Also replace items to review ».
 
+### Exchange history
+
+« History » panel, « AI exchanges » tab: what went through the gateway, the hooks and the shortcuts, in both directions. One click shows side by side the text received and its anonymized version (to the model), or the model's text and its restored version.
+
+- A tool resends the whole conversation on every turn: only new texts are recorded. Tool definitions are not.
+- What passes unchanged (gateway off, other project) is not listed.
+- In memory only, 200 exchanges at most, lost when Caviar stops; hidden while the vault is locked.
+- Desktop app: displayed answers do not go through Caviar; only the inputs of local tools appear in the return direction.
+
 Without the interface: `caviar-cli proxy --lists lists.json [--ai]`.
 
 ### Claude desktop app: protection per project
