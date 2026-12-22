@@ -15,6 +15,8 @@ Anonymise journaux et textes avant de les envoyer à une IA, un support ou un fo
 L'exécutable n'est pas signé : Windows SmartScreen peut afficher un avertissement. L'empreinte SHA-256 est donnée avec chaque version.
 Voir la politique de signature : [Code signing policy](CODE_SIGNING.md).
 
+La version contient aussi `caviar-cli.exe` (ligne de commande) et `caviar-ia.exe` (analyse par IA locale, facultative).
+
 Pour désinstaller, supprimer `Caviar.exe` et le dossier `%APPDATA%\Caviar`.
 
 ## Ce qu'il fait
@@ -89,7 +91,7 @@ $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 
 ## Analyse par IA locale (aperçu)
 
-`caviar-ia` cherche les noms qu'aucun motif ne décrit : personnes, organisations, lieux, projets, machines, comptes. Le modèle ne réécrit rien : ses trouvailles deviennent des mots-clés, dans un fichier à relire puis à importer. Programme à part lui aussi : `cargo build --release -p caviar-ia`.
+`caviar-ia` cherche les noms qu'aucun motif ne décrit : personnes, organisations, lieux, projets, machines, comptes. Le modèle ne réécrit rien : ses trouvailles deviennent des mots-clés, dans un fichier à relire puis à importer. `caviar-ia.exe` est fourni avec chaque version, à placer à côté de `Caviar.exe` ; son modèle se télécharge à part (ci-dessous). C'est un programme distinct : `Caviar.exe` reste sans code réseau.
 
 ```powershell
 caviar-ia compte-rendu.txt > listes.json
@@ -152,7 +154,7 @@ cargo build --release
 cargo test
 ```
 
-Les résultats sont `target\release\caviar.exe` et `target\release\caviar-cli.exe`.
+Les résultats sont `target\release\caviar.exe` et `target\release\caviar-cli.exe` ; `cargo build --release --workspace` ajoute `caviar-ia.exe` et `caviar-proxy.exe`.
 
 ## Licence
 

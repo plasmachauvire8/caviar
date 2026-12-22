@@ -43,3 +43,15 @@ fn winget_manifests_agree() {
         assert!(hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()), "{hash}");
     }
 }
+
+/// caviar-ia.exe est publié avec Caviar : même version, et bien dans la version.
+#[test]
+fn caviar_ia_ships_with_the_release() {
+    let version = |path: &str| read(path).lines().find_map(|l| l.strip_prefix("version = ").map(str::to_owned)).unwrap();
+    assert_eq!(version("ia/Cargo.toml"), version("Cargo.toml"));
+    let workflow = read(".github/workflows/build.yml");
+    for needed in ["dist\\caviar-ia.exe dist\\caviar-ia.exe.sha256", "Copy-Item target\\release\\caviar-ia.exe"] {
+        assert!(workflow.contains(needed), "{needed}");
+    }
+    assert!(read("CODE_SIGNING.md").contains("`caviar-ia.exe`"));
+}
