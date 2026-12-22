@@ -17,7 +17,9 @@ Voir la politique de signature : [Code signing policy](CODE_SIGNING.md).
 
 La version contient aussi `caviar-cli.exe` (ligne de commande).
 
-Pour désinstaller, supprimer `Caviar.exe` et le dossier `%APPDATA%\Caviar`.
+**[Installation pas à pas, analyse IA et passerelle IA](docs/INSTALLATION.fr.md)** : premier lancement, modèle, configuration de Claude Code, Codex et des autres outils, dépannage, désinstallation.
+
+La passerelle et l'analyse IA intégrée sont postérieures à la version 0.6.0 : jusqu'à la prochaine, [compiler](#compiler) le programme pour en disposer.
 
 ## Ce qu'il fait
 
@@ -64,6 +66,8 @@ caviar-cli restore --lists listes.json --map session.map --output retour reponse
 Toutes les options : `caviar-cli --help`.
 
 ## Passerelle IA
+
+Mise en service : [guide pas à pas](docs/INSTALLATION.fr.md#3-configurer-la-passerelle-ia).
 
 Caviar se place entre un outil d'IA (Claude Code, Codex…) et son fournisseur : il anonymise chaque requête avant qu'elle parte et restaure la réponse, en flux compris. La passerelle écoute sur `127.0.0.1:8484` dès que Caviar est lancé ; l'interrupteur « Passerelle IA », en haut à droite, choisit ce qu'elle fait :
 
@@ -114,6 +118,8 @@ L'application de bureau ignore `ANTHROPIC_BASE_URL`. Sans clé d'API ni changeme
 Caviar fermé ou coffre verrouillé : outils refusés, messages bloqués, rien ne passe en clair. Les fichiers joints avec `@` et le contenu de `CLAUDE.md` n'empruntent pas les outils : ils ne sont pas anonymisés.
 
 ## Analyse IA
+
+Activation : [guide pas à pas](docs/INSTALLATION.fr.md#2-activer-lanalyse-ia).
 
 L'interrupteur « Analyse IA » cherche les noms qu'aucun motif ne décrit : personnes, organisations, lieux, projets, machines, comptes. Le texte d'origine est analysé peu après chaque changement ; les noms trouvés et restés en clair s'ajoutent au volet « À vérifier ». Les requêtes de la passerelle sont analysées aussi, et chaque texte une seule fois. Le modèle ne réécrit rien : ses trouvailles deviennent des mots-clés.
 

@@ -17,7 +17,9 @@ See the [Code signing policy](CODE_SIGNING.md).
 
 The release also holds `caviar-cli.exe` (command line).
 
-To uninstall, delete `Caviar.exe` and the `%APPDATA%\Caviar` folder.
+**[Step-by-step installation, AI analysis and AI Gateway](docs/INSTALLATION.md)**: first run, model, setup of Claude Code, Codex and other tools, troubleshooting, uninstalling.
+
+The gateway and the built-in AI analysis came after version 0.6.0: until the next release, [build](#build) the program to use them.
 
 ## What it does
 
@@ -64,6 +66,8 @@ caviar-cli restore --lists lists.json --map session.map --output back reply.txt
 All options: `caviar-cli --help`.
 
 ## AI Gateway
+
+Getting started: [step-by-step guide](docs/INSTALLATION.md#3-set-up-the-ai-gateway).
 
 Caviar sits between an AI tool (Claude Code, Codex…) and its provider: it anonymizes each request before it leaves and restores the answer, streaming included. The gateway listens on `127.0.0.1:8484` as soon as Caviar starts; the « AI Gateway » switch, top right, chooses what it does:
 
@@ -114,6 +118,8 @@ The desktop app ignores `ANTHROPIC_BASE_URL`. With no API key and no account cha
 Caviar closed or vault locked: tools refused, messages blocked, nothing passes in clear. Files attached with `@` and the content of `CLAUDE.md` don't go through tools: they are not anonymized.
 
 ## AI Analysis
+
+Getting started: [step-by-step guide](docs/INSTALLATION.md#2-turn-on-the-ai-analysis).
 
 The « AI Analysis » switch looks for the names no pattern describes: people, organizations, places, projects, machines, accounts. The original text is analyzed shortly after each change; the names found and still in clear join the « To review » pane. The gateway's requests are analyzed too, each text only once. The model rewrites nothing: what it finds becomes keywords.
 
