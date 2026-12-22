@@ -1,9 +1,9 @@
 //! Repérage de noms par GLiNER (modèle de reconnaissance d'entités, ~300 M paramètres),
 //! exécuté sur le processeur par ONNX Runtime : pas de carte graphique, pas de serveur.
 //! Mise en forme des entrées et décodage repris de GLiNER (Python) et de gline-rs.
-use crate::{dedup, usable, Found};
-use caviar::engine::validate::SYSTEM_ACCOUNTS;
-use caviar::trf;
+use crate::ia::{dedup, usable, Found};
+use crate::engine::validate::SYSTEM_ACCOUNTS;
+use crate::trf;
 use ort::session::Session;
 use ort::value::Tensor;
 use std::collections::HashSet;
@@ -182,6 +182,6 @@ impl Gliner {
 mod tests {
     #[test]
     fn labels_follow_the_kinds() {
-        assert_eq!(super::LABELS.len(), crate::KINDS.len());
+        assert_eq!(super::LABELS.len(), crate::ia::KINDS.len());
     }
 }

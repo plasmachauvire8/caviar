@@ -4,13 +4,14 @@
 //!
 //! Deux moteurs : GLiNER (`gliner`), par défaut, rapide sur un simple processeur ; ou un
 //! modèle de conversation servi par Ollama (`Finder`), pour un poste avec carte graphique.
+pub mod cli;
 pub mod gliner;
 
-use caviar::engine::Keyword;
-use caviar::lang::tr;
-use caviar::model::{AiEngine, AiSettings};
+use crate::engine::Keyword;
+use crate::lang::tr;
+use crate::model::{AiEngine, AiSettings};
 use std::path::PathBuf;
-use caviar::trf;
+use crate::trf;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::time::Duration;
@@ -240,6 +241,24 @@ impl Engine {
             Self::Gliner(g) => g.find(text),
             Self::Server(f) => f.find(text),
         }
+    }
+}
+
+/// Modèle chargé une fois, partagé entre l'interface et la passerelle : rechargé
+/// seulement quand le moteur ou ses réglages changent.
+#[derive(Default)]
+pub struct Shared(std::sync::Mutex<Option<(AiSettings, Engine)>>);
+
+impl Shared {
+    pub fn find(&self, s: &AiSettings, text: &str) -> Result<Vec<Found>, String> {
+        // L'interrupteur ne change pas le modèle.
+        let key = AiSettings { analysis: false, ..s.clone() };
+        let mut slot = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.as_ref().is_none_or(|(k, _)| *k != key) {
+            *slot = None; // libérer l'ancien avant d'en charger un autre
+            *slot = Some((key, Engine::new(s)?));
+        }
+        slot.as_mut().expect("modèle chargé").1.find(text)
     }
 }
 

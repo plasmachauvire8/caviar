@@ -41,6 +41,8 @@ pub struct Settings {
     pub ignore: Ignore,
     pub ai: AiSettings,
     pub gateway: GatewaySettings,
+    /// Fermer la fenêtre garde Caviar en arrière-plan, dans la zone de notification.
+    pub background: bool,
 }
 
 impl Default for Settings {
@@ -62,6 +64,7 @@ impl Default for Settings {
             ignore: Ignore::default(),
             ai: AiSettings::default(),
             gateway: GatewaySettings::default(),
+            background: true,
         }
     }
 }
@@ -109,27 +112,6 @@ impl AiSettings {
     /// Vrai si le texte part vers une autre machine, en clair.
     pub fn is_remote(&self) -> bool {
         self.engine != AiEngine::Gliner && !is_local_url(&self.url)
-    }
-
-    /// Options de caviar-ia correspondantes.
-    pub fn args(&self) -> Vec<String> {
-        let mut a: Vec<String> = vec![];
-        match self.engine {
-            AiEngine::Gliner => {
-                if !self.gliner_dir.trim().is_empty() {
-                    a.extend(["--gliner".into(), self.gliner_dir.trim().into()]);
-                }
-                a.extend(["--threshold".into(), format!("{:.2}", self.threshold)]);
-            }
-            AiEngine::Ollama | AiEngine::OpenAi => {
-                let api = if self.engine == AiEngine::Ollama { "--ollama" } else { "--openai" };
-                a.extend([api.into(), "--model".into(), self.model.trim().into(), "--url".into(), self.url.trim().into()]);
-                if self.is_remote() {
-                    a.push("--remote".into());
-                }
-            }
-        }
-        a
     }
 }
 

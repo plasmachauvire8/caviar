@@ -1,6 +1,6 @@
 //! Échanges avec un faux Ollama : aucun modèle n'est nécessaire.
 use caviar::engine::{self, Keyword, Mapping, Options, Request};
-use caviar_ia::{add_keywords, Api, Finder};
+use caviar::ia::{add_keywords, Api, Finder};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 

@@ -19,7 +19,7 @@ fn keys_in_code() -> BTreeSet<String> {
         r#"const NOTE: &str = ()"([^"]*)""#,
     ];
     let mut keys: BTreeSet<String> = detectors::builtin().into_iter().map(|d| d.name).collect();
-    let mut dirs = vec![std::path::PathBuf::from("src"), "proxy/src".into(), "ia/src".into()];
+    let mut dirs = vec![std::path::PathBuf::from("src")];
     while let Some(d) = dirs.pop() {
         for p in std::fs::read_dir(d).unwrap().flatten().map(|f| f.path()) {
             if p.is_dir() {

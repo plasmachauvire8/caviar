@@ -20,7 +20,7 @@ use editor::{Editor, EditorOut, Look, Mark, MenuAction, Paint};
 use eframe::egui::{self, vec2, Context, CornerRadius, Frame, Id, Key, Margin, Modifiers, Rect, RichText, Stroke, Ui, UiBuilder, Vec2};
 use modals::Modal;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 use theme::Theme;
@@ -99,8 +99,8 @@ enum Done {
     Diff { generation: u64, diff: Diff },
     /// Mots-clés proposés par caviar-ia, pour ce texte.
     Ai(Result<Vec<Keyword>, String>, u64),
-    /// Journal de la passerelle n° `.0` ; `None` : elle s'est arrêtée.
-    Gateway(u64, Option<String>),
+    /// Journal de la passerelle n° `.0` : (erreur ?, ligne).
+    Gateway(u64, bool, String),
 }
 
 /// Suivi d'un calcul : au plus un à la fois, toujours suivi d'un nouveau si l'entrée a changé.
@@ -117,10 +117,9 @@ impl Job {
     }
 }
 
-/// Analyse complémentaire par caviar-ia, s'il est à côté du programme.
+/// Analyse complémentaire par IA, avec le modèle choisi dans les réglages.
 #[derive(Default)]
 struct Ai {
-    program: Option<PathBuf>,
     running: bool,
     /// Valeurs proposées encore en clair dans le texte anonymisé, à relire.
     proposals: Vec<Keyword>,
@@ -130,13 +129,14 @@ struct Ai {
     analyzed: u64,
 }
 
-/// Passerelle IA : caviar-proxy.exe, s'il est à côté du programme.
+/// Passerelle IA : serveur local, lancé avec Caviar.
 #[derive(Default)]
 struct Gateway {
-    program: Option<PathBuf>,
-    process: Option<gateway::Process>,
+    server: Option<gateway::Gateway>,
     /// Numéro du lancement en cours : le journal d'un ancien est ignoré.
     run: u64,
+    /// Listes déjà données au moins une fois : coffre refermé, elles restent en service.
+    synced: bool,
     /// Dernière ligne du journal, et si c'est une erreur.
     status: String,
     error: bool,
@@ -155,6 +155,14 @@ struct Toast {
 pub struct App {
     store: Store,
     gateway: Gateway,
+    /// Icône de la zone de notification ; absente, fermer quitte vraiment.
+    tray: Option<crate::tray::Tray>,
+    /// Lancé en arrière-plan : fenêtre masquée dès qu'eframe l'a montrée.
+    hide_at_start: bool,
+    /// État du lancement avec Windows, lu à l'ouverture des réglages.
+    pub(crate) starts_with_windows: bool,
+    /// Modèle d'IA chargé une fois, pour l'interface comme pour la passerelle.
+    models: std::sync::Arc<crate::ia::Shared>,
     settings: Settings,
     saved_settings: Settings,
     workspaces: Vec<Workspace>,
@@ -209,8 +217,12 @@ impl App {
             linked: None,
             rows: vec![],
             suspects: vec![],
-            ai: Ai { program: crate::ai::program(), ..Default::default() },
-            gateway: Gateway { program: gateway::program(), ..Default::default() },
+            ai: Ai::default(),
+            gateway: Gateway::default(),
+            models: Default::default(),
+            tray: None,
+            hide_at_start: false,
+            starts_with_windows: crate::tray::starts_with_windows(),
             counts: [0; 3],
             job: Job::default(),
             run_now: None,
@@ -233,7 +245,35 @@ impl App {
         if let Some(w) = loaded.warning {
             app.notify(w, true);
         }
+        // La passerelle sert dès le lancement, même fenêtre masquée.
+        app.sync_gateway(ctx);
         app
+    }
+
+    /// Programme principal seulement : icône de notification et, au démarrage de Windows,
+    /// fenêtre masquée.
+    pub fn run_in_background(&mut self, ctx: &Context, hidden: bool) {
+        match crate::tray::create(ctx) {
+            Ok(t) => self.tray = Some(t),
+            Err(e) => self.notify(e, true),
+        }
+        self.hide_at_start = hidden && self.tray.is_some();
+    }
+
+    /// Fermeture demandée : en arrière-plan si c'est voulu, sinon vraiment.
+    fn close_or_hide(&mut self, ctx: &Context) {
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        let quit = crate::tray::QUIT.load(std::sync::atomic::Ordering::SeqCst);
+        if quit || !self.settings.background || self.tray.is_none() {
+            return; // eframe ferme, puis `on_exit` enregistre
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        self.record_history();
+        self.save();
+        self.modal = self.modal.take().filter(|m| matches!(m, Modal::Unlock { .. }));
+        crate::tray::hide_own();
     }
 
     fn ws(&mut self) -> &mut Workspace {
@@ -357,6 +397,16 @@ impl App {
         });
         self.show_modal(ctx, &theme);
 
+        self.close_or_hide(ctx);
+        // eframe montre la fenêtre après la première image : la masquer à la suivante.
+        if self.hide_at_start {
+            if ctx.cumulative_frame_nr() >= 1 {
+                self.hide_at_start = false;
+                crate::tray::hide_own();
+            } else {
+                ctx.request_repaint();
+            }
+        }
         if self.settings != self.saved_settings && self.unsaved.is_none() {
             self.touch_save();
         }
@@ -523,18 +573,13 @@ impl App {
         quiet(&self.job) && (self.mode != Mode::Compare || quiet(&self.compare.job)) && !self.ai.running
     }
 
-    /// Programme d'analyse par IA ; par défaut caviar-ia.exe à côté de Caviar.
-    pub fn set_ai_program(&mut self, program: Option<PathBuf>) {
-        self.ai.program = program;
-    }
     pub fn ai_proposals(&self) -> Vec<(&str, &str)> {
         self.ai.proposals.iter().map(|k| (k.find.as_str(), k.replace.as_str())).collect()
     }
 
-    /// Analyse le texte d'origine par caviar-ia, dans un fil séparé (quelques secondes).
+    /// Analyse le texte d'origine, dans un fil séparé (quelques secondes).
     pub fn start_ai(&mut self, ctx: &Context) {
         let w = &self.workspaces[self.active];
-        let Some(program) = self.ai.program.clone() else { return };
         if self.ai.running || !w.from_left || w.left.trim().is_empty() {
             return;
         }
@@ -545,17 +590,17 @@ impl App {
         if !self.settings.ai.analysis {
             self.tool = Some(Tool::Review); // lancée à la main : montrer le résultat
         }
-        let (text, lang, tx, ctx) = (w.left.clone(), self.settings.language.clone(), self.tx.clone(), ctx.clone());
-        let args = self.settings.ai.args();
+        let (text, tx, ctx) = (w.left.clone(), self.tx.clone(), ctx.clone());
+        let (models, settings) = (self.models.clone(), self.settings.ai.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(Done::Ai(crate::ai::run(&program, &text, &lang, &args), hash));
+            let _ = tx.send(Done::Ai(crate::ai::run(&models, &text, &settings), hash));
             ctx.request_repaint();
         });
     }
 
     /// « Analyse IA » : relancer l'analyse peu après chaque changement du texte d'origine.
     fn auto_ai(&mut self, ctx: &Context) {
-        if !self.settings.ai.analysis || self.ai.program.is_none() {
+        if !self.settings.ai.analysis {
             self.ai.due = None;
             return;
         }
@@ -571,24 +616,22 @@ impl App {
         }
     }
 
-    /// Réglages à jour pour la passerelle : lancée au besoin, au plus deux fois par seconde.
-    fn sync_gateway(&mut self, ctx: &Context) {
-        let Some(program) = self.gateway.program.clone() else { return };
+    /// Réglages à jour pour la passerelle, lancée au besoin ; au plus deux fois par seconde.
+    pub(crate) fn sync_gateway(&mut self, ctx: &Context) {
         let port = self.settings.gateway.port;
-        if self.gateway.process.as_ref().is_some_and(|p| p.port != port) {
+        if self.gateway.server.as_ref().is_some_and(|g| g.port != port) {
             self.restart_gateway();
         }
-        if self.gateway.process.is_none() && !self.gateway.stopped {
+        if self.gateway.server.is_none() && !self.gateway.stopped {
             self.gateway.run += 1;
-            let (tx, c, run) = (self.tx.clone(), ctx.clone(), self.gateway.run);
-            let on_line = move |l| {
-                let _ = tx.send(Done::Gateway(run, l));
+            let (tx, c, run) = (std::sync::Mutex::new(self.tx.clone()), ctx.clone(), self.gateway.run);
+            let log = move |error, line| {
+                let _ = tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).send(Done::Gateway(run, error, line));
                 c.request_repaint();
             };
-            match gateway::Process::start(&program, port, &self.settings.language, on_line) {
-                Ok(p) => {
-                    self.gateway.process = Some(p);
-                    self.gateway.next_sync = None;
+            match gateway::Gateway::start(port, self.models.clone(), log) {
+                Ok(g) => {
+                    (self.gateway.server, self.gateway.next_sync, self.gateway.synced) = (Some(g), None, false);
                     (self.gateway.status, self.gateway.error) = (trf!("À l'écoute sur {url}", url = crate::tools::base_url(port)), false);
                 }
                 Err(e) => (self.gateway.stopped, self.gateway.status, self.gateway.error) = (true, e, true),
@@ -600,17 +643,21 @@ impl App {
             return;
         }
         self.gateway.next_sync = Some(now + Duration::from_millis(500));
+        // Coffre fermé : les listes ne sont plus en mémoire. Celles déjà données restent en
+        // service (Caviar en arrière-plan) ; jamais données, rien ne passe.
+        if self.store.is_locked() && self.gateway.synced {
+            return;
+        }
         let control = self.control();
-        if let Some(p) = &mut self.gateway.process {
-            if let Err(e) = p.send(&control) {
-                (self.gateway.status, self.gateway.error) = (e, true);
-            }
+        if let Some(g) = &mut self.gateway.server {
+            g.apply(&control);
+            self.gateway.synced |= control.ready;
         }
     }
 
-    /// Relance la passerelle (port changé, ou après un arrêt).
+    /// Relance la passerelle (port changé, ou après un échec).
     fn restart_gateway(&mut self) {
-        self.gateway.process = None;
+        self.gateway.server = None;
         (self.gateway.stopped, self.gateway.requests) = (false, 0);
     }
 
@@ -734,20 +781,10 @@ impl App {
                     Err(e) => self.notify(e, true),
                 }
             }
-            Done::Gateway(run, line) if run == self.gateway.run => match line {
-                Some(l) => {
-                    self.gateway.error = l.starts_with("caviar-proxy");
-                    self.gateway.requests += u32::from(l.starts_with('/'));
-                    self.gateway.status = l;
-                }
-                None => {
-                    self.gateway.process = None;
-                    self.gateway.stopped = true;
-                    self.gateway.error = true;
-                    let last = self.gateway.status.trim_start_matches("caviar-proxy : ").to_owned();
-                    self.gateway.status = trf!("Passerelle arrêtée : {e}", e = last);
-                }
-            },
+            Done::Gateway(run, error, line) if run == self.gateway.run => {
+                self.gateway.requests += u32::from(!error && line.starts_with('/'));
+                (self.gateway.status, self.gateway.error) = (line, error);
+            }
             Done::Gateway(..) => {}
             Done::Text { generation, src, forward, out, mapping, rows, suspects } => {
                 self.job.running = false;
@@ -942,34 +979,28 @@ impl App {
     fn ai_switches(&mut self, ui: &mut Ui, t: &Theme) {
         let g = &self.gateway;
         let dot = match () {
-            _ if g.program.is_none() => None,
-            _ if g.error || g.process.is_none() => Some(t.warn),
-            _ => Some(if self.settings.gateway.enabled { egui::Color32::from_rgb(0x2e, 0xa0, 0x43) } else { t.muted }),
+            _ if g.error || g.server.is_none() => t.warn,
+            _ if self.settings.gateway.enabled => egui::Color32::from_rgb(0x2e, 0xa0, 0x43),
+            _ => t.muted,
         };
         let mode = match self.settings.gateway.enabled {
             true => tr("requêtes anonymisées, réponses restaurées"),
             false => tr("coupée : les requêtes passent telles quelles"),
         };
-        let tip = match &g.program {
-            None => tr("caviar-proxy.exe absent : à placer à côté de Caviar.exe").to_owned(),
-            Some(_) => format!(
-                "{}\n{mode}\n{}\n{}",
-                crate::tools::base_url(self.settings.gateway.port),
-                trf!("{n} requêtes · {status}", n = g.requests, status = g.status),
-                tr("Configurer les outils : Réglages, Passerelle IA")
-            ),
-        };
-        let r = ui.add_enabled_ui(g.program.is_some(), |ui| bar_switch(ui, t, &mut self.settings.gateway.enabled, tr("Passerelle IA"), dot)).inner;
+        let tip = format!(
+            "{}\n{mode}\n{}\n{}",
+            crate::tools::base_url(self.settings.gateway.port),
+            trf!("{n} requêtes · {status}", n = g.requests, status = g.status),
+            tr("Configurer les outils : Réglages, Passerelle IA")
+        );
+        let r = bar_switch(ui, t, &mut self.settings.gateway.enabled, tr("Passerelle IA"), Some(dot));
         if r.on_hover_text(tip).changed() && self.gateway.stopped {
-            self.restart_gateway(); // arrêtée (port pris…) : un nouvel essai
+            self.restart_gateway(); // échec au lancement (port pris…) : un nouvel essai
         }
         ui.add_space(10.0);
-        let tip = match self.ai.program {
-            None => tr("caviar-ia.exe absent : à placer à côté de Caviar.exe"),
-            Some(_) => tr("Analyser le texte d'origine avec le modèle choisi dans les réglages, après chaque changement ; et chaque requête de la passerelle"),
-        };
+        let tip = tr("Analyser le texte d'origine avec le modèle choisi dans les réglages, après chaque changement ; et chaque requête de la passerelle");
         let on = self.settings.ai.analysis;
-        let r = ui.add_enabled_ui(self.ai.program.is_some(), |ui| bar_switch(ui, t, &mut self.settings.ai.analysis, tr("Analyse IA"), None)).inner;
+        let r = bar_switch(ui, t, &mut self.settings.ai.analysis, tr("Analyse IA"), None);
         if r.on_hover_text(tip).changed() && !on {
             self.ai.analyzed = 0; // analyser le texte déjà présent
         }
@@ -1094,7 +1125,7 @@ impl App {
             }
         }
         if self.ai_ready() {
-            let r = link(ui, t, tr("Analyse par IA"), t.text).on_hover_text(tr("Chercher d'autres noms avec le modèle local (caviar-ia)"));
+            let r = link(ui, t, tr("Analyse par IA"), t.text).on_hover_text(tr("Chercher d'autres noms avec le modèle choisi dans les réglages"));
             if r.clicked() {
                 self.start_ai(ui.ctx());
             }
@@ -1203,7 +1234,7 @@ impl App {
     /// caviar-ia présent, texte d'origine à analyser, pas d'analyse en cours.
     fn ai_ready(&self) -> bool {
         let w = &self.workspaces[self.active];
-        self.ai.program.is_some() && !self.ai.running && w.from_left && !w.left.trim().is_empty()
+        !self.ai.running && w.from_left && !w.left.trim().is_empty()
     }
 
     fn add_keyword(&mut self, find: String, replace: String) {

@@ -1,16 +1,16 @@
 //! Proxy local : reçoit les requêtes d'un outil d'IA, les anonymise, les transmet au
 //! fournisseur et restaure la réponse. N'écoute que sur la boucle locale ; les clés
 //! d'API passent dans les en-têtes, sans être lues ni enregistrées.
+pub mod cli;
 pub mod body;
 mod stream;
 
 use body::Rules;
-use caviar::engine::{Keyword, Mapping};
-use caviar::gateway::Control;
-use caviar::lang::tr;
-use caviar::model::AiSettings;
-use caviar::{trf, vault};
-use caviar_ia::Engine;
+use crate::engine::{Keyword, Mapping};
+use crate::gateway::Control;
+use crate::lang::tr;
+use crate::model::AiSettings;
+use crate::{trf, vault};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -60,9 +60,9 @@ impl Config {
     pub fn from_control(c: Control) -> Self {
         let rules = Rules {
             keywords: c.keywords,
-            detectors: caviar::engine::detectors::merge(&c.detectors),
+            detectors: crate::engine::detectors::merge(&c.detectors),
             exclusions: c.exclusions.iter().map(|e| e.to_lowercase()).collect(),
-            options: caviar::engine::Options { note: false, ..c.options },
+            options: crate::engine::Options { note: false, ..c.options },
         };
         Self { rules, anonymize: c.anonymize, allow_binary: c.allow_binary, ai: c.ai, ready: c.ready }
     }
@@ -73,7 +73,6 @@ impl Config {
 #[derive(Default)]
 struct AiState {
     settings: Option<AiSettings>,
-    engine: Option<Engine>,
     seen: HashSet<u64>,
     keywords: Vec<Keyword>,
 }
@@ -86,6 +85,10 @@ pub struct Proxy {
     /// Remplace le fournisseur déduit de la requête (autre service, modèle local…).
     pub upstream: Option<String>,
     ai: Mutex<AiState>,
+    /// Modèle d'IA, chargé une fois et partagé avec l'interface.
+    pub models: Arc<crate::ia::Shared>,
+    /// Journal : (erreur ?, ligne). Ni contenu ni valeur n'y figure.
+    pub log: Box<dyn Fn(bool, String) + Send + Sync>,
 }
 
 impl Proxy {
@@ -96,6 +99,8 @@ impl Proxy {
             mapping_file: None,
             upstream,
             ai: Mutex::default(),
+            models: Arc::default(),
+            log: Box::new(|error, line| eprintln!("{}{line}", if error { "caviar : " } else { "" })),
         }
     }
 
@@ -127,14 +132,15 @@ fn header<'a>(r: &'a Request, name: &'static str) -> Option<&'a str> {
     r.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str())
 }
 
-fn refuse(request: Request, status: u16, message: &str) {
-    eprintln!("caviar-proxy : {status} {message}");
+fn refuse(log: &(dyn Fn(bool, String) + Send + Sync), request: Request, status: u16, message: &str) {
+    log(true, format!("{status} {message}"));
     let body = json!({ "type": "error", "error": { "type": "caviar_proxy", "message": message } });
     let kind = Header::from_bytes("Content-Type", "application/json").expect("en-tête valide");
     let _ = request.respond(Response::from_string(body.to_string()).with_status_code(status).with_header(kind));
 }
 
-pub fn serve(server: Server, proxy: Arc<Proxy>) {
+/// Sert jusqu'à `server.unblock()`.
+pub fn serve(server: Arc<Server>, proxy: Arc<Proxy>) {
     let port = server.server_addr().to_ip().map_or(0, |a| a.port());
     let config = Agent::config_builder()
         .http_status_as_error(false)
@@ -158,14 +164,14 @@ impl Proxy {
         let host = header(&request, "Host").unwrap_or("");
         let ours = host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}");
         if header(&request, "Origin").is_some() || !ours {
-            return refuse(request, 403, tr("requête refusée : réservé aux programmes de cette machine"));
+            return refuse(&self.log, request, 403, tr("requête refusée : réservé aux programmes de cette machine"));
         }
         let url = request.url().to_owned();
         let path = url.split('?').next().unwrap_or("");
         let method = request.method().clone();
         let config = self.config();
         if !config.ready {
-            return refuse(request, 503, tr("passerelle pas prête : ouvrir le coffre de Caviar"));
+            return refuse(&self.log, request, 503, tr("passerelle pas prête : ouvrir le coffre de Caviar"));
         }
         let default = match (&method, path) {
             (Method::Post, "/v1/messages" | "/v1/messages/count_tokens") => ANTHROPIC,
@@ -175,16 +181,16 @@ impl Proxy {
             (Method::Post, "/backend-api/codex/responses") => CHATGPT,
             (Method::Get, p) if p.starts_with("/backend-api/codex/") => CHATGPT,
             // Ce qui n'est pas compris n'est pas transmis : rien ne part en clair par mégarde.
-            _ => return refuse(request, 404, &trf!("adresse non prise en charge : {path}", path = path)),
+            _ => return refuse(&self.log, request, 404, &trf!("adresse non prise en charge : {path}", path = path)),
         };
         let target = format!("{}{url}", self.upstream.as_deref().unwrap_or(default));
 
         let mut raw = vec![];
         if let Err(e) = request.as_reader().take(BODY_LIMIT + 1).read_to_end(&mut raw) {
-            return refuse(request, 400, &e.to_string());
+            return refuse(&self.log, request, 400, &e.to_string());
         }
         if raw.len() as u64 > BODY_LIMIT {
-            return refuse(request, 413, tr("plus de 50 Mo"));
+            return refuse(&self.log, request, 413, tr("plus de 50 Mo"));
         }
         // Passerelle coupée : rien n'est lu ni modifié, à l'aller comme au retour.
         let rules = match config.anonymize {
@@ -194,7 +200,7 @@ impl Proxy {
                     raw = b;
                     Some(rules)
                 }
-                Err((status, e)) => return refuse(request, status, &e),
+                Err((status, e)) => return refuse(&self.log, request, status, &e),
             },
             true => Some(Arc::new(config.rules.clone())),
         };
@@ -212,8 +218,8 @@ impl Proxy {
         };
         let response = match sent {
             Ok(Ok(r)) => r,
-            Ok(Err(e)) => return refuse(request, 502, &trf!("fournisseur injoignable : {e}", e = e)),
-            Err(e) => return refuse(request, 400, &e.to_string()),
+            Ok(Err(e)) => return refuse(&self.log, request, 502, &trf!("fournisseur injoignable : {e}", e = e)),
+            Err(e) => return refuse(&self.log, request, 400, &e.to_string()),
         };
         self.answer(request, response, rules.as_deref());
     }
@@ -239,11 +245,11 @@ impl Proxy {
             vault::save_mapping(p, &map).map_err(|e| (500, e))?;
         }
         // Ni contenu ni valeurs dans le journal.
-        let mut line = format!("{path} : {}", caviar::lang::count(n, "remplacement", "remplacements"));
+        let mut line = format!("{path} : {}", crate::lang::count(n, "remplacement", "remplacements"));
         if added > 0 {
-            line += &format!(", {}", caviar::lang::count(added, "nom trouvé par l'IA", "noms trouvés par l'IA"));
+            line += &format!(", {}", crate::lang::count(added, "nom trouvé par l'IA", "noms trouvés par l'IA"));
         }
-        eprintln!("{line}");
+        (self.log)(false, line);
         Ok((body.to_string().into_bytes(), Arc::new(rules.into_owned())))
     }
 
@@ -256,7 +262,7 @@ impl Proxy {
         if state.settings.as_ref() != Some(settings) {
             *state = AiState { settings: Some(settings.clone()), keywords: std::mem::take(&mut state.keywords), ..Default::default() };
         }
-        let AiState { engine, seen, keywords, .. } = &mut *state;
+        let AiState { seen, keywords, .. } = &mut *state;
         let failed = |e: String| (503, trf!("analyse par IA impossible : {e}", e = e));
         let mut added = 0;
         for text in body::texts(body) {
@@ -266,10 +272,7 @@ impl Proxy {
             if seen.contains(&h) || text.trim().chars().count() < 3 {
                 continue;
             }
-            if engine.is_none() {
-                *engine = Some(Engine::new(settings).map_err(failed)?);
-            }
-            let found = engine.as_mut().expect("moteur chargé").find(&text).map_err(failed)?;
+            let found = self.models.find(settings, &text).map_err(failed)?;
             let low = |v: &str| v.to_lowercase();
             let found: Vec<_> = found
                 .into_iter()
@@ -279,7 +282,7 @@ impl Proxy {
             // Les règles de Caviar d'abord : un remplaçant ne doit pas en doubler un autre.
             let mut all: Vec<Keyword> = config.rules.keywords.iter().chain(keywords.iter()).cloned().collect();
             let before = all.len();
-            added += caviar_ia::add_keywords(&found, &text, &mut all);
+            added += crate::ia::add_keywords(&found, &text, &mut all);
             keywords.extend(all.drain(before..));
             seen.insert(h);
         }
@@ -306,13 +309,13 @@ impl Proxy {
                 None => stream_raw(request.into_writer(), status, &headers, reader),
             };
             if let Err(e) = done {
-                eprintln!("caviar-proxy : {}", trf!("flux interrompu : {e}", e = e));
+                (self.log)(true, trf!("flux interrompu : {e}", e = e));
             }
             return;
         }
         let mut raw = vec![];
         if let Err(e) = body.into_with_config().limit(BODY_LIMIT).reader().read_to_end(&mut raw) {
-            return refuse(request, 502, &trf!("fournisseur injoignable : {e}", e = e));
+            return refuse(&self.log, request, 502, &trf!("fournisseur injoignable : {e}", e = e));
         }
         let raw = match (rules, serde_json::from_slice::<Value>(&raw)) {
             (None, _) => raw,

@@ -13,6 +13,8 @@ use std::process::ExitCode;
 
 fn help() -> &'static str {
     tr(r"Utilisation : caviar-cli <anonymize|restore> [options] [fichiers…]
+       caviar-cli ia --help       repérer les noms avec un modèle d'IA
+       caviar-cli proxy --help    passerelle IA seule, sans l'interface
 
 Sans fichier, lit l'entrée standard et écrit le résultat sur la sortie standard.
 
@@ -179,6 +181,12 @@ fn run(a: Args) -> Result<(), String> {
 
 fn main() -> ExitCode {
     lang::set("");
+    let mut all = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned());
+    match all.next().as_deref() {
+        Some("ia") => return caviar::ia::cli::main(all.collect()),
+        Some("proxy") => return caviar::proxy::cli::main(all.collect()),
+        _ => {}
+    }
     let args = match parse(std::env::args_os().skip(1)) {
         Ok(Some(a)) if a.files.is_empty() && std::io::stdin().is_terminal() => {
             eprintln!("{}", help());

@@ -1,17 +1,14 @@
-//! Passerelle IA : caviar-proxy.exe, placé à côté de Caviar, lancé par lui et piloté par
-//! son entrée standard. Caviar reste sans code réseau : c'est le proxy qui écoute, sur
-//! cette machine seulement. Fermer Caviar ferme l'entrée standard, donc le proxy.
+//! Passerelle IA : serveur local, dans Caviar, entre les outils d'IA et leurs
+//! fournisseurs. N'écoute que sur 127.0.0.1 ; s'arrête avec Caviar.
 use crate::engine::detectors::StoredDetector;
 use crate::engine::{Keyword, Options};
-use crate::lang::tr;
 use crate::model::AiSettings;
+use crate::proxy::{body::Rules, serve, Config, Proxy};
 use crate::trf;
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Arc;
 
-/// Réglages envoyés au proxy, une ligne JSON à chaque changement.
+/// Réglages donnés à la passerelle par l'interface.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Control {
@@ -28,59 +25,47 @@ pub struct Control {
     pub ai: Option<AiSettings>,
 }
 
-/// caviar-proxy.exe à côté du programme, seul emplacement accepté : jamais le PATH.
-pub fn program() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?.parent()?.join("caviar-proxy.exe");
-    exe.is_file().then_some(exe)
-}
-
-pub struct Process {
-    child: Child,
-    stdin: ChildStdin,
-    last: String,
+pub struct Gateway {
+    server: Arc<tiny_http::Server>,
+    pub proxy: Arc<Proxy>,
     pub port: u16,
+    /// Derniers réglages appliqués, sérialisés : rien à faire s'ils n'ont pas changé.
+    last: String,
 }
 
-impl Process {
-    /// `on_line` reçoit chaque ligne du journal du proxy, puis `None` quand il s'arrête.
-    pub fn start(program: &Path, port: u16, lang: &str, on_line: impl Fn(Option<String>) + Send + 'static) -> Result<Self, String> {
-        let mut cmd = Command::new(program);
-        cmd.args(["--control", "--port", &port.to_string()]);
-        if !lang.is_empty() {
-            cmd.args(["--lang", lang]);
-        }
-        cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        let mut child = cmd.spawn().map_err(|e| trf!("passerelle impossible à lancer : {e}", e = e))?;
-        let stdin = child.stdin.take().expect("entrée en tube");
-        let stderr = child.stderr.take().expect("journal en tube");
-        std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                on_line(Some(line));
-            }
-            on_line(None);
-        });
-        Ok(Self { child, stdin, last: String::new(), port })
+impl Gateway {
+    /// Rien ne passe avant les premiers réglages. `log` : (erreur ?, ligne).
+    pub fn start(
+        port: u16,
+        models: Arc<crate::ia::Shared>,
+        log: impl Fn(bool, String) + Send + Sync + 'static,
+    ) -> Result<Self, String> {
+        let server = tiny_http::Server::http(("127.0.0.1", port))
+            .map_err(|e| trf!("port {port} indisponible : {e}", port = port, e = e))?;
+        let server = Arc::new(server);
+        let rules = Rules { keywords: vec![], detectors: vec![], exclusions: Default::default(), options: Default::default() };
+        let mut config = Config::new(rules, false);
+        config.ready = false;
+        let mut proxy = Proxy::new(config, None);
+        (proxy.models, proxy.log) = (models, Box::new(log));
+        let proxy = Arc::new(proxy);
+        let (s, p) = (server.clone(), proxy.clone());
+        std::thread::spawn(move || serve(s, p));
+        Ok(Self { server, proxy, port, last: String::new() })
     }
 
-    /// Envoie les réglages s'ils ont changé.
-    pub fn send(&mut self, c: &Control) -> Result<(), String> {
-        let line = serde_json::to_string(c).map_err(|e| e.to_string())?;
-        if line == self.last {
-            return Ok(());
+    /// Applique les réglages s'ils ont changé.
+    pub fn apply(&mut self, c: &Control) {
+        let line = serde_json::to_string(c).unwrap_or_default();
+        if line != self.last {
+            self.proxy.set_config(Config::from_control(c.clone()));
+            self.last = line;
         }
-        writeln!(self.stdin, "{line}").and_then(|_| self.stdin.flush()).map_err(|_| tr("passerelle arrêtée").to_owned())?;
-        self.last = line;
-        Ok(())
     }
 }
 
-impl Drop for Process {
+impl Drop for Gateway {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.server.unblock();
     }
 }

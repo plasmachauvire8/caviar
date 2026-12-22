@@ -1,8 +1,8 @@
 //! Restauration d'une réponse en flux (évènements SSE). Une valeur de remplacement peut
 //! être coupée entre deux morceaux : le texte n'est rendu que jusqu'au dernier espace,
 //! et les arguments d'outil seulement quand ils sont complets.
-use crate::body::Rules;
-use caviar::engine::Mapping;
+use crate::proxy::body::Rules;
+use crate::engine::Mapping;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 

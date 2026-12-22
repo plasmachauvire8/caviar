@@ -2,7 +2,7 @@
 
 # Caviar
 
-Anonymise journaux et textes avant de les envoyer à une IA, un support ou un forum, puis restaure la réponse. Tout se passe sur le poste : l'application n'a aucun accès réseau. Seul le [proxy IA](#proxy-ia-aperçu), facultatif, communique avec le fournisseur que vous choisissez.
+Anonymise journaux et textes avant de les envoyer à une IA, un support ou un forum, puis restaure la réponse. Tout se passe sur le poste, sauf ce que vous allumez : la [passerelle IA](#passerelle-ia) transmet aux fournisseurs d'IA les requêtes déjà anonymisées.
 
 [English](README.md) · **Français**
 
@@ -15,7 +15,7 @@ Anonymise journaux et textes avant de les envoyer à une IA, un support ou un fo
 L'exécutable n'est pas signé : Windows SmartScreen peut afficher un avertissement. L'empreinte SHA-256 est donnée avec chaque version.
 Voir la politique de signature : [Code signing policy](CODE_SIGNING.md).
 
-La version contient aussi `caviar-cli.exe` (ligne de commande) et `caviar-ia.exe` (analyse par IA locale, facultative).
+La version contient aussi `caviar-cli.exe` (ligne de commande).
 
 Pour désinstaller, supprimer `Caviar.exe` et le dossier `%APPDATA%\Caviar`.
 
@@ -63,15 +63,14 @@ caviar-cli restore --lists listes.json --map session.map --output retour reponse
 
 Toutes les options : `caviar-cli --help`.
 
-## Proxy IA (aperçu)
+## Passerelle IA
 
-`caviar-proxy` se place entre un outil d'IA et son fournisseur : il anonymise chaque requête avant qu'elle parte et restaure la réponse, en flux compris. C'est un programme à part, pas encore dans les versions publiées : le construire avec `cargo build --release -p caviar-proxy`.
+Caviar se place entre un outil d'IA (Claude Code, Codex…) et son fournisseur : il anonymise chaque requête avant qu'elle parte et restaure la réponse, en flux compris. La passerelle écoute sur `127.0.0.1:8484` dès que Caviar est lancé ; l'interrupteur « Passerelle IA », en haut à droite, choisit ce qu'elle fait :
 
-```powershell
-caviar-proxy --lists listes.json
-```
+- **allumé** : requêtes anonymisées avec les listes de l'espace actif (et les noms trouvés par l'analyse IA, si elle est allumée), réponses restaurées ;
+- **éteint** : tout passe tel quel, à l'aller comme au retour.
 
-Puis lui adresser l'outil :
+Réglages, « Passerelle IA », « Configurer les outils » : pose ou retire le réglage de Claude Code (`ANTHROPIC_BASE_URL` dans son `settings.json`, copie de l'original gardée), donne celui d'un seul projet et celui de Codex à copier. Pour les autres outils :
 
 ```powershell
 $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8484"
@@ -81,33 +80,30 @@ $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8484"
 $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 ```
 
-- `/v1/messages` d'Anthropic et `/v1/chat/completions` d'OpenAI ; les autres adresses sont refusées, pour que rien ne passe sans être examiné.
+- `/v1/messages` d'Anthropic, `/v1/chat/completions` et `/v1/responses` d'OpenAI (Codex compris) ; les autres adresses sont refusées, pour que rien ne passe sans être examiné.
 - Écoute sur `127.0.0.1` seulement, refuse les requêtes venant d'une page web. Les clés d'API sont transmises, jamais enregistrées.
-- Les requêtes contenant des images ou des fichiers sont refusées, sauf `--allow-binary` (ils partent alors tels quels).
-- `--upstream <url>` envoie vers un autre fournisseur compatible ou un modèle local.
-- Les correspondances restent en mémoire, ou dans un fichier chiffré avec `--map`.
+- Coffre fermé au lancement : tout est refusé jusqu'à son ouverture. Refermé ensuite, les listes déjà données restent en service.
+- Les requêtes contenant des images ou des fichiers sont refusées, sauf réglage contraire (ils partent alors tels quels).
+- Caviar fermé, les outils ne joignent plus leur fournisseur : fermer la fenêtre le garde en arrière-plan, dans la zone de notification (« Quitter » dans son menu l'arrête), et il peut se lancer à l'ouverture de session (Réglages, « Arrière-plan »).
 
-**La détection repose sur des motifs : une valeur manquée part en clair.** Ajoutez vos mots sensibles aux mots-clés, et `--strict` remplace aussi ce qui ressemble seulement à un nom.
+**La détection repose sur des motifs : une valeur manquée part en clair.** Ajoutez vos mots sensibles aux mots-clés, allumez l'analyse IA, ou « Remplacer aussi les éléments à vérifier ».
 
-## Analyse par IA locale (aperçu)
+Sans l'interface : `caviar-cli proxy --lists listes.json [--ai]`.
 
-`caviar-ia` cherche les noms qu'aucun motif ne décrit : personnes, organisations, lieux, projets, machines, comptes. Le modèle ne réécrit rien : ses trouvailles deviennent des mots-clés, dans un fichier à relire puis à importer. `caviar-ia.exe` est fourni avec chaque version, à placer à côté de `Caviar.exe` ; son modèle se télécharge à part (ci-dessous). C'est un programme distinct : `Caviar.exe` reste sans code réseau.
+## Analyse IA
 
-```powershell
-caviar-ia compte-rendu.txt > listes.json
-```
+L'interrupteur « Analyse IA » cherche les noms qu'aucun motif ne décrit : personnes, organisations, lieux, projets, machines, comptes. Le texte d'origine est analysé peu après chaque changement ; les noms trouvés et restés en clair s'ajoutent au volet « À vérifier ». Les requêtes de la passerelle sont analysées aussi, et chaque texte une seule fois. Le modèle ne réécrit rien : ses trouvailles deviennent des mots-clés.
 
-Par défaut, il utilise [GLiNER](https://huggingface.co/urchade/gliner_multi-v2.1) (multilingue, licence Apache 2.0), un modèle de reconnaissance d'entités qui tourne sur le processeur : ni carte graphique, ni serveur, ni réseau. Son dossier (`model.onnx`, `tokenizer.json`, `onnxruntime.dll`, environ 600 Mo) se place à côté du programme sous le nom `gliner`, ou dans `%LOCALAPPDATA%\Caviar\gliner`. Il se télécharge prêt à l'emploi : [`caviar-gliner-multi-v2.1.zip`](https://github.com/plasmachauvire8/caviar/releases/download/gliner-multi-v2.1/caviar-gliner-multi-v2.1.zip) (485 Mo, SHA-256 `e53c888b33927c6ca0b113f60ae3b2630e2cf0af02f2a3dfe7be8e4d413aa779`), à décompresser tel quel, licences comprises. Le script [`ia/modele/preparer.py`](ia/modele/preparer.py) le refait à l'identique depuis Hugging Face. `onnxruntime.dll` demande le redistribuable Visual C++, souvent déjà présent.
+Le modèle se choisit dans les réglages :
 
-Sur un processeur à 4 cœurs : environ 2 s pour un court texte, chargement compris, et 20 s pour un journal de 100 Ko. Une ligne qui ne diffère d'une autre que par des nombres (heure, PID, port, adresse IP) n'est lue qu'une fois.
+- **GLiNER** (par défaut) : [GLiNER](https://huggingface.co/urchade/gliner_multi-v2.1) (multilingue, licence Apache 2.0) sur le processeur, ni carte graphique, ni serveur, ni réseau. Son dossier (`model.onnx`, `tokenizer.json`, `onnxruntime.dll`, environ 600 Mo) se place à côté du programme sous le nom `gliner`, ou dans `%LOCALAPPDATA%\Caviar\gliner`. Il se télécharge prêt à l'emploi : [`caviar-gliner-multi-v2.1.zip`](https://github.com/plasmachauvire8/caviar/releases/download/gliner-multi-v2.1/caviar-gliner-multi-v2.1.zip) (485 Mo, SHA-256 `e53c888b33927c6ca0b113f60ae3b2630e2cf0af02f2a3dfe7be8e4d413aa779`), à décompresser tel quel, licences comprises. Le script [`modele/preparer.py`](modele/preparer.py) le refait à l'identique depuis Hugging Face. `onnxruntime.dll` demande le redistribuable Visual C++, souvent déjà présent.
+- **Ollama** ou **format OpenAI** (LM Studio, vLLM, llama.cpp…) : un modèle de conversation, utile avec une carte graphique. Une adresse sur une autre machine est admise : le texte d'origine y part alors en clair, à réserver à un serveur de confiance. Les modèles distants d'Ollama sont refusés.
 
-Dans l'interface : avec `caviar-ia.exe` à côté de `Caviar.exe`, le lien « Analyse par IA » de la barre d'état analyse le texte d'origine. Les noms trouvés et restés en clair s'ajoutent au volet « À vérifier », à ajouter aux mots-clés un par un ou tous ensemble. Le texte passe par un tube : rien n'est écrit sur le disque.
+Sur un processeur à 4 cœurs, GLiNER prend environ 2 s pour un court texte, chargement compris, et 20 s pour un journal de 100 Ko. Une ligne qui ne diffère d'une autre que par des nombres (heure, PID, port, adresse IP) n'est lue qu'une fois.
 
-- `--threads <n>` limite les cœurs utilisés ; `--threshold <n>` règle la confiance minimale (0,25) ; `-v` affiche chaque valeur et sa confiance.
-- `--ollama [modèle]` passe plutôt par un modèle de conversation servi par [Ollama](https://ollama.com) : plus lent, utile avec une carte graphique. Seule une adresse `127.0.0.1` est acceptée, et les modèles distants d'Ollama sont refusés.
 - Les comptes système (`root`…) sont écartés.
-- Le fichier de listes contient les valeurs en clair : à supprimer après usage.
 - Un modèle peut oublier un nom ou en signaler un de trop : relire reste nécessaire.
+- En ligne de commande : `caviar-cli ia compte-rendu.txt > listes.json` (le fichier contient les valeurs en clair, à supprimer après usage).
 
 ## Sécurité
 
@@ -154,7 +150,7 @@ cargo build --release
 cargo test
 ```
 
-Les résultats sont `target\release\caviar.exe` et `target\release\caviar-cli.exe` ; `cargo build --release --workspace` ajoute `caviar-ia.exe` et `caviar-proxy.exe`.
+Les résultats sont `target\release\caviar.exe` et `target\release\caviar-cli.exe`.
 
 ## Licence
 

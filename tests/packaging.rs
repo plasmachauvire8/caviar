@@ -46,12 +46,14 @@ fn winget_manifests_agree() {
 
 /// caviar-ia.exe est publié avec Caviar : même version, et bien dans la version.
 #[test]
-fn caviar_ia_ships_with_the_release() {
-    let version = |path: &str| read(path).lines().find_map(|l| l.strip_prefix("version = ").map(str::to_owned)).unwrap();
-    assert_eq!(version("ia/Cargo.toml"), version("Cargo.toml"));
+fn one_program_ships_with_the_release() {
     let workflow = read(".github/workflows/build.yml");
-    for needed in ["dist\\caviar-ia.exe dist\\caviar-ia.exe.sha256", "Copy-Item target\\release\\caviar-ia.exe"] {
+    for needed in ["dist\\Caviar.exe dist\\Caviar.exe.sha256 dist\\caviar-cli.exe dist\\caviar-cli.exe.sha256", "[GLiNER model]($model)"] {
         assert!(workflow.contains(needed), "{needed}");
     }
-    assert!(read("CODE_SIGNING.md").contains("`caviar-ia.exe`"));
+    // Analyse et passerelle sont dans Caviar.exe : plus de programme à part.
+    for gone in ["caviar-ia", "caviar-proxy"] {
+        assert!(!workflow.contains(gone), "{gone}");
+    }
+    assert!(read("CODE_SIGNING.md").contains("Only `Caviar.exe` and `caviar-cli.exe`"));
 }

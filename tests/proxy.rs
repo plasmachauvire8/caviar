@@ -1,6 +1,6 @@
 //! De bout en bout, avec un faux fournisseur sur cette machine.
 use caviar::engine::{detectors, Keyword, Options};
-use caviar_proxy::{body::Rules, check_upstream, serve, Config, Proxy};
+use caviar::proxy::{body::Rules, check_upstream, serve, Config, Proxy};
 use serde_json::{json, Value};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
@@ -42,7 +42,7 @@ fn setup(kind: &'static str, reply: fn(&str) -> String) -> (String, Receiver<See
     let proxy = Arc::new(Proxy::new(Config::new(rules, false), Some(format!("http://127.0.0.1:{up_port}"))));
     let (s, port) = server();
     let p = proxy.clone();
-    std::thread::spawn(move || serve(s, p));
+    std::thread::spawn(move || serve(Arc::new(s), p));
     (format!("http://127.0.0.1:{port}"), rx, proxy)
 }
 

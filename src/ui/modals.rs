@@ -416,6 +416,17 @@ impl App {
                 ui.add(egui::Slider::new(&mut s.clear_delay, 5..=300).suffix(" s").logarithmic(true));
             }
 
+            section(ui, t, tr("Arrière-plan"));
+            switch(ui, t, &mut s.background, tr("Fermer la fenêtre garde Caviar ouvert (zone de notification)"));
+            let mut on = self.starts_with_windows;
+            if switch(ui, t, &mut on, tr("Lancer Caviar à l'ouverture de session Windows, en arrière-plan")) {
+                match crate::tray::set_starts_with_windows(on) {
+                    Ok(()) => self.starts_with_windows = on,
+                    Err(e) => self.notify(e, true),
+                }
+            }
+            let s = &mut self.settings;
+
             section(ui, t, tr("Ne jamais remplacer"));
             let mut text = s.exclusions.join("\n");
             let edit = TextEdit::multiline(&mut text).hint_text(tr("Une valeur par ligne")).desired_rows(3).desired_width(f32::INFINITY);
@@ -490,9 +501,6 @@ impl App {
             ui.label(RichText::new(text).color(color).size(12.0));
         };
         section(ui, t, tr("Analyse IA"));
-        if self.ai.program.is_none() {
-            note(ui, tr("caviar-ia.exe absent : à placer à côté de Caviar.exe"), t.warn);
-        }
         let ai = &mut self.settings.ai;
         if switch(ui, t, &mut ai.analysis, tr("Analyser le texte après chaque changement, et les requêtes de la passerelle")) {
             self.ai.analyzed = 0;
@@ -536,13 +544,8 @@ impl App {
         }
 
         section(ui, t, tr("Passerelle IA"));
-        match &self.gateway.program {
-            None => note(ui, tr("caviar-proxy.exe absent : à placer à côté de Caviar.exe"), t.warn),
-            Some(_) => {
-                let color = if self.gateway.error { t.warn } else { t.muted };
-                note(ui, &self.gateway.status, color);
-            }
-        }
+        let color = if self.gateway.error { t.warn } else { t.muted };
+        note(ui, &self.gateway.status, color);
         let g = &mut self.settings.gateway;
         switch(ui, t, &mut g.enabled, tr("Anonymiser les requêtes et restaurer les réponses (sinon tout passe tel quel)"));
         switch(ui, t, &mut g.strict, tr("Remplacer aussi les éléments « à vérifier »"));

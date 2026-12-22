@@ -1,8 +1,8 @@
 //! Anonymisation d'une requête et restauration d'une réponse, au format des API
 //! Anthropic et OpenAI. Règle : tout texte est traité, sauf ce qui est structurel.
 //! Un champ inconnu est donc anonymisé plutôt que transmis en clair.
-use caviar::engine::{self, detectors::Detector, Keyword, Mapping, Options, Request};
-use caviar::lang::tr;
+use crate::engine::{self, detectors::Detector, Keyword, Mapping, Options, Request};
+use crate::lang::tr;
 use serde_json::Value;
 use std::collections::HashSet;
 

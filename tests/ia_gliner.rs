@@ -1,5 +1,5 @@
 //! Avec le vrai modèle, s'il est là : CAVIAR_GLINER=<dossier> cargo test -p caviar-ia -- --ignored
-use caviar_ia::gliner::{Gliner, DEFAULT_THRESHOLD};
+use caviar::ia::gliner::{Gliner, DEFAULT_THRESHOLD};
 
 #[test]
 #[ignore = "demande le modèle GLiNER (CAVIAR_GLINER)"]

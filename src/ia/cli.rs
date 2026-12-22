@@ -1,17 +1,17 @@
-//! `caviar-ia` : repère les noms d'un texte avec un modèle local et rend un fichier de
+//! `caviar-cli ia` : repère les noms d'un texte avec un modèle local et rend un fichier de
 //! listes, à importer dans Caviar ou à passer à `--lists`. GLiNER par défaut, sur le
 //! processeur ; Ollama sur demande.
-use caviar::lang::{self, tr};
-use caviar::model::Workspace;
-use caviar::{lists, trf};
-use caviar_ia::gliner::{Gliner, DEFAULT_THRESHOLD};
-use caviar_ia::{add_keywords, default_gliner, model_dir, Api, Finder, DEFAULT_OLLAMA_MODEL, DEFAULT_URL};
+use crate::lang::{self, tr};
+use crate::model::Workspace;
+use crate::{lists, trf};
+use crate::ia::gliner::{Gliner, DEFAULT_THRESHOLD};
+use crate::ia::{add_keywords, default_gliner, model_dir, Api, Finder, DEFAULT_OLLAMA_MODEL, DEFAULT_URL};
 use std::path::PathBuf;
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
 
 fn help() -> &'static str {
-    tr(r"Utilisation : caviar-ia [options] [fichier]
+    tr(r"Utilisation : caviar-cli ia [options] [fichier]
 
 Repère les noms d'un texte (personnes, organisations, lieux, projets, machines, comptes)
 avec un modèle local, et écrit sur la sortie standard un fichier de listes pour Caviar.
@@ -39,15 +39,15 @@ Par défaut, le modèle GLiNER tourne sur le processeur, sans carte graphique ni
 
 fn read(path: &str) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| trf!("{name} : ouverture impossible ({e})", name = path, e = e))?;
-    Ok(caviar::ui::decode(&bytes))
+    Ok(crate::ui::decode(&bytes))
 }
 
-fn run() -> Result<(), String> {
+fn run(args: Vec<String>) -> Result<(), String> {
     let (mut ollama, mut url) = (None::<String>, DEFAULT_URL.to_owned());
     let (mut api, mut remote) = (Api::Ollama, false);
     let (mut gliner, mut threshold, mut threads, mut verbose) = (None, DEFAULT_THRESHOLD, 0, false);
     let (mut lists_file, mut file) = (None, None);
-    let mut args = std::env::args().skip(1).peekable();
+    let mut args = args.into_iter().peekable();
     while let Some(arg) = args.next() {
         // Le nom de modèle après --ollama est facultatif.
         if arg == "--ollama" {
@@ -93,7 +93,7 @@ fn run() -> Result<(), String> {
         None => {
             let mut bytes = vec![];
             std::io::stdin().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-            caviar::ui::decode(&bytes)
+            crate::ui::decode(&bytes)
         }
     };
     let found = match ollama {
@@ -111,12 +111,12 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-fn main() -> ExitCode {
-    lang::set("");
-    match run() {
+/// `caviar-cli ia …` : `args` sans le nom de la commande.
+pub fn main(args: Vec<String>) -> ExitCode {
+    match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("caviar-ia : {e}");
+            eprintln!("caviar-cli ia : {e}");
             ExitCode::FAILURE
         }
     }

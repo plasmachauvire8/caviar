@@ -344,20 +344,30 @@ fn frame_time_on_large_text() {
     }
 }
 
-/// Faux caviar-ia : lit le texte, rend le fichier de listes voisin ou échoue.
-fn fake_ai(name: &str, lists: Option<&str>) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("caviar-ui-ia-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let script = match lists {
-        Some(json) => {
-            std::fs::write(dir.join("listes.json"), json).unwrap();
-            "@echo off\r\nmore >nul\r\ntype \"%~dp0listes.json\"\r\n"
+/// Faux Ollama : « absent » n'est pas installé, les autres modèles trouvent trois noms.
+fn fake_ollama() -> String {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.server_addr().to_ip().unwrap());
+    std::thread::spawn(move || {
+        for mut r in server.incoming_requests() {
+            let body: serde_json::Value = serde_json::from_reader(r.as_reader()).unwrap();
+            let (status, answer) = match (r.url(), body["model"].as_str()) {
+                ("/api/show", Some("absent")) => (404, serde_json::json!({})),
+                ("/api/show", _) => (200, serde_json::json!({})),
+                _ => {
+                    let lists = serde_json::json!({ "personnes": ["Nadia Okafor", "Paul", "Inconnu"], "organisations": ["Brightwell"] });
+                    (200, serde_json::json!({ "done_reason": "stop", "message": { "content": lists.to_string() } }))
+                }
+            };
+            let _ = r.respond(tiny_http::Response::from_string(answer.to_string()).with_status_code(status));
         }
-        None => "@echo off\r\nmore >nul\r\necho caviar-ia : model.onnx absent 1>&2\r\nexit /b 1\r\n",
-    };
-    let path = dir.join("caviar-ia.cmd");
-    std::fs::write(&path, script).unwrap();
-    path
+    });
+    url
+}
+
+fn use_model(b: &mut Bench, url: &str, model: &str) {
+    let ai = &mut b.app.settings_mut().ai;
+    (ai.engine, ai.url, ai.model) = (caviar::model::AiEngine::Ollama, url.into(), model.into());
 }
 
 #[test]
@@ -368,12 +378,8 @@ fn ai_suggestions_are_checked_then_added() {
     b.app.workspace().keywords.push(caviar::engine::Keyword { find: "Paul".into(), replace: "PERSONNE_01".into(), on: true });
     b.app.workspace().keywords.push(caviar::engine::Keyword { find: "Absent".into(), replace: "PERSONNE_02".into(), on: true });
     b.settle();
-    let json = r#"{"caviar_lists": 1, "keywords": [
-        {"find": "Nadia Okafor", "replace": "PERSONNE_01"},
-        {"find": "Brightwell", "replace": "ORGANISATION_01"},
-        {"find": "Paul", "replace": "PERSONNE_02"},
-        {"find": "Inconnu", "replace": "PERSONNE_03"}]}"#;
-    b.app.set_ai_program(Some(fake_ai("ok", Some(json))));
+    let url = fake_ollama();
+    use_model(&mut b, &url, "m");
     let ctx = b.ctx.clone();
     b.app.start_ai(&ctx);
     b.settle();
@@ -387,7 +393,7 @@ fn ai_suggestions_are_checked_then_added() {
     assert_eq!(b.app.workspace().right, "PERSONNE_03 (Brightwell) appelle PERSONNE_01.");
     assert_eq!(b.app.ai_proposals(), [("Brightwell", "ORGANISATION_01")]);
 
-    b.app.set_ai_program(Some(fake_ai("err", None)));
+    use_model(&mut b, &url, "absent");
     b.app.start_ai(&ctx);
     b.settle();
     assert_eq!(b.app.ai_proposals(), [("Brightwell", "ORGANISATION_01")], "un échec ne change rien");

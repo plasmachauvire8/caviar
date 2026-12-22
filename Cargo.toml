@@ -6,7 +6,7 @@ authors = ["Romain Chauviré"]
 license = "MIT"
 default-run = "caviar"
 repository = "https://github.com/plasmachauvire8/caviar"
-description = "Anonymisation réversible et comparaison de textes, hors ligne"
+description = "Anonymisation réversible et comparaison de textes, passerelle et analyse par IA"
 
 [lib]
 path = "src/lib.rs"
@@ -27,7 +27,17 @@ chacha20poly1305 = "0.10"
 getrandom = "0.3"
 zeroize = "1"
 rfd = "0.15"
-windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_Storage_FileSystem", "Win32_Globalization"] }
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_Storage_FileSystem", "Win32_Globalization", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+# Passerelle IA : serveur local et appels aux fournisseurs, certificats de Windows.
+tiny_http = "0.12"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+# Analyse IA : onnxruntime chargé à l'exécution depuis le dossier du modèle, le programme
+# reste lié en statique, sans redistribuable Visual C++.
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+regex = "1"
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+# Zone de notification : Caviar fermé reste en arrière-plan.
+tray-icon = "0.21"
 
 [build-dependencies]
 winresource = "0.1"
@@ -40,9 +50,6 @@ panic = "abort"
 
 [profile.dev.package."*"]
 opt-level = 2
-
-[workspace]
-members = ["proxy", "ia"]
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

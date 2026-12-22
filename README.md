@@ -2,7 +2,7 @@
 
 # Caviar
 
-Anonymize logs and text before sending them to an AI, a support team or a forum, then restore the reply. Everything happens on your machine: the app has no network access. Only the optional [AI proxy](#ai-proxy-preview) talks to the provider you choose.
+Anonymize logs and text before sending them to an AI, a support team or a forum, then restore the reply. Everything happens on your machine, except what you turn on: the [AI Gateway](#ai-gateway) passes requests, already anonymized, to AI providers.
 
 **English** · [Français](README.fr.md)
 
@@ -15,7 +15,7 @@ Anonymize logs and text before sending them to an AI, a support team or a forum,
 The executable is not signed, so Windows SmartScreen may show a warning. Each release lists its SHA-256 hash.
 See the [Code signing policy](CODE_SIGNING.md).
 
-The release also holds `caviar-cli.exe` (command line) and `caviar-ia.exe` (local AI analysis, optional).
+The release also holds `caviar-cli.exe` (command line).
 
 To uninstall, delete `Caviar.exe` and the `%APPDATA%\Caviar` folder.
 
@@ -63,15 +63,14 @@ caviar-cli restore --lists lists.json --map session.map --output back reply.txt
 
 All options: `caviar-cli --help`.
 
-## AI proxy (preview)
+## AI Gateway
 
-`caviar-proxy` sits between an AI tool and its provider: it anonymizes each request before it leaves and restores the answer, streaming included. It is a separate program, not yet part of the releases: build it with `cargo build --release -p caviar-proxy`.
+Caviar sits between an AI tool (Claude Code, Codex…) and its provider: it anonymizes each request before it leaves and restores the answer, streaming included. The gateway listens on `127.0.0.1:8484` as soon as Caviar starts; the « AI Gateway » switch, top right, chooses what it does:
 
-```powershell
-caviar-proxy --lists lists.json
-```
+- **on**: requests anonymized with the lists of the active workspace (and the names found by the AI analysis, if it is on), answers restored;
+- **off**: everything passes as is, both ways.
 
-Then point the tool at it:
+Settings, « AI Gateway », « Set up the tools »: sets or removes Claude Code's setting (`ANTHROPIC_BASE_URL` in its `settings.json`, a copy of the original kept), and gives the one for a single project and the one for Codex to copy. For other tools:
 
 ```powershell
 $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8484"
@@ -81,33 +80,30 @@ $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8484"
 $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 ```
 
-- Anthropic `/v1/messages` and OpenAI `/v1/chat/completions`; other addresses are refused, so nothing slips through unexamined.
-- It listens on `127.0.0.1` only and refuses requests coming from a web page. API keys are passed on, never stored.
-- Requests with images or files are refused, unless `--allow-binary` (they then leave as they are).
-- `--upstream <url>` sends to another compatible provider or to a local model.
-- Mappings stay in memory, or in an encrypted file with `--map`.
+- Anthropic's `/v1/messages`, OpenAI's `/v1/chat/completions` and `/v1/responses` (Codex included); other addresses are refused, so nothing passes unexamined.
+- Listens on `127.0.0.1` only, refuses requests coming from a web page. API keys are passed on, never saved.
+- Vault locked at start: everything is refused until it is opened. Locked again later, the lists already given stay in use.
+- Requests holding images or files are refused, unless set otherwise (they then go as they are).
+- With Caviar closed, the tools can no longer reach their provider: closing the window keeps it in the background, in the notification area (« Quit » in its menu stops it), and it can start when you sign in (Settings, « Background »).
 
-**Detection relies on patterns: a value it misses is sent in clear.** Add your sensitive words as keywords, and use `--strict` to also replace what merely looks like a name.
+**Detection relies on patterns: a missed value leaves in clear.** Add your sensitive words to the keywords, turn on the AI analysis, or « Also replace items to review ».
 
-## Local AI analysis (preview)
+Without the interface: `caviar-cli proxy --lists lists.json [--ai]`.
 
-`caviar-ia` looks for the names no pattern describes: people, organizations, places, projects, machines, accounts. The model rewrites nothing: what it finds becomes keywords, in a file to review and then import. `caviar-ia.exe` comes with each release, to put next to `Caviar.exe`; its model is downloaded separately (below). It is a distinct program: `Caviar.exe` keeps no network code.
+## AI Analysis
 
-```powershell
-caviar-ia report.txt > lists.json
-```
+The « AI Analysis » switch looks for the names no pattern describes: people, organizations, places, projects, machines, accounts. The original text is analyzed shortly after each change; the names found and still in clear join the « To review » pane. The gateway's requests are analyzed too, each text only once. The model rewrites nothing: what it finds becomes keywords.
 
-By default it uses [GLiNER](https://huggingface.co/urchade/gliner_multi-v2.1) (multilingual, Apache 2.0 license), an entity recognition model that runs on the processor: no graphics card, no server, no network. Its folder (`model.onnx`, `tokenizer.json`, `onnxruntime.dll`, about 600 MB) goes next to the program under the name `gliner`, or in `%LOCALAPPDATA%\Caviar\gliner`. It can be downloaded ready to use: [`caviar-gliner-multi-v2.1.zip`](https://github.com/plasmachauvire8/caviar/releases/download/gliner-multi-v2.1/caviar-gliner-multi-v2.1.zip) (485 MB, SHA-256 `e53c888b33927c6ca0b113f60ae3b2630e2cf0af02f2a3dfe7be8e4d413aa779`), to unzip as is, licenses included. The script [`ia/modele/preparer.py`](ia/modele/preparer.py) rebuilds it identically from Hugging Face. `onnxruntime.dll` needs the Visual C++ redistributable, often already installed.
+The model is chosen in the settings:
 
-On a 4-core processor: about 2 s for a short text, loading included, and 20 s for a 100 KB log. A line that differs from another only by numbers (time, PID, port, IP address) is read once.
+- **GLiNER** (default): [GLiNER](https://huggingface.co/urchade/gliner_multi-v2.1) (multilingual, Apache 2.0 license) on the processor, no graphics card, no server, no network. Its folder (`model.onnx`, `tokenizer.json`, `onnxruntime.dll`, about 600 MB) goes next to the program under the name `gliner`, or in `%LOCALAPPDATA%\Caviar\gliner`. It can be downloaded ready to use: [`caviar-gliner-multi-v2.1.zip`](https://github.com/plasmachauvire8/caviar/releases/download/gliner-multi-v2.1/caviar-gliner-multi-v2.1.zip) (485 MB, SHA-256 `e53c888b33927c6ca0b113f60ae3b2630e2cf0af02f2a3dfe7be8e4d413aa779`), to unzip as is, licenses included. The script [`modele/preparer.py`](modele/preparer.py) rebuilds it identically from Hugging Face. `onnxruntime.dll` needs the Visual C++ redistributable, often already installed.
+- **Ollama** or **OpenAI format** (LM Studio, vLLM, llama.cpp…): a chat model, useful with a graphics card. An address on another machine is accepted: the original text then goes there in clear, only for a server you trust. Ollama's remote models are refused.
 
-In the interface: with `caviar-ia.exe` next to `Caviar.exe`, the « AI analysis » link of the status bar analyzes the original text. The names found and still in clear join the « To review » pane, to add to keywords one by one or all at once. The text goes through a pipe: nothing is written to disk.
+On a 4-core processor, GLiNER takes about 2 s for a short text, loading included, and 20 s for a 100 KB log. A line that differs from another only by numbers (time, PID, port, IP address) is read once.
 
-- `--threads <n>` limits the cores used; `--threshold <n>` sets the minimum confidence (0.25); `-v` shows each value and its confidence.
-- `--ollama [model]` goes through a chat model served by [Ollama](https://ollama.com) instead: slower, useful with a graphics card. Only a `127.0.0.1` address is accepted, and Ollama's remote models are refused.
 - System accounts (`root`…) are left out.
-- The lists file contains the values in clear: delete it after use.
 - A model can miss a name or report one too many: reviewing is still needed.
+- On the command line: `caviar-cli ia report.txt > lists.json` (the file holds the values in clear, delete it after use).
 
 ## Security
 
@@ -154,7 +150,7 @@ cargo build --release
 cargo test
 ```
 
-The results are `target\release\caviar.exe` and `target\release\caviar-cli.exe`; `cargo build --release --workspace` adds `caviar-ia.exe` and `caviar-proxy.exe`.
+The results are `target\release\caviar.exe` and `target\release\caviar-cli.exe`.
 
 ## License
 
