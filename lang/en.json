@@ -449,5 +449,5 @@
   "IA : partie d'un nom connu": "AI: part of a known name",
   "Repéré par": "Found by",
   "Seulement les messages et les résultats d'outils ; commandes laissées intactes": "Only messages and tool results; commands left untouched",
-  "Les consignes de l'outil partent en clair : dossier de travail, nom d'utilisateur, état git.": "The tool's instructions leave in clear: working directory, user name, git status."
+  "Les consignes partent en clair, CLAUDE.md compris : dossier de travail, nom d'utilisateur, état git.": "Instructions leave in clear, CLAUDE.md included: working directory, user name, git status."
 }

@@ -187,13 +187,15 @@ impl Calls {
 }
 
 /// Parties d'une requête mises de côté pour n'être ni analysées ni anonymisées : consignes de
-/// l'outil, définitions d'outils, appels écrits par le modèle. Restent les messages, le texte
+/// l'outil (celles jointes aux messages aussi), définitions d'outils, appels écrits par le modèle. Restent les messages, le texte
 /// des réponses et les résultats d'outils. Un appel inconnu (Caviar relancé depuis) reste aussi :
 /// il contient peut-être des valeurs restaurées.
 pub struct Held {
     fields: Vec<(&'static str, Value)>,
     /// Contenu des messages « system » et « developer », dans l'ordre.
     system: Vec<Value>,
+    /// Textes de l'utilisateur ; `None` : pas une consigne, laissé en place.
+    reminders: Vec<Option<Value>>,
     calls: Vec<Option<Value>>,
 }
 
@@ -219,15 +221,53 @@ fn each_past_call(body: &mut Value, f: &mut dyn FnMut(&mut Value)) {
     }
 }
 
+/// Débuts des consignes que Claude Code joint aux messages (CLAUDE.md, mémoire, règles git).
+const INSTRUCTIONS: &[&str] = &[
+    "Codebase and user instructions are shown below",
+    "As you answer the user's questions, you can use the following context",
+    "Auto-memory is shown below",
+    "Attribution for git commits and pull requests",
+];
+
+/// Un bloc de consignes et rien d'autre. La même balise porte aussi le contenu des fichiers
+/// mentionnés (« Result of calling the Read tool ») : tout autre début reste anonymisé.
+fn is_instructions(text: &str) -> bool {
+    let inner = text.trim().strip_prefix("<system-reminder>").and_then(|t| t.strip_suffix("</system-reminder>"));
+    inner.is_some_and(|t| !t.contains("</system-reminder>") && INSTRUCTIONS.iter().any(|i| t.trim_start().starts_with(i)))
+}
+
+/// Visite les textes des messages de l'utilisateur, résultats d'outils exclus.
+fn each_user_text(body: &mut Value, f: &mut dyn FnMut(&mut Value)) {
+    for list in LISTS {
+        for m in body.get_mut(list).and_then(Value::as_array_mut).into_iter().flatten() {
+            if m["role"] != "user" {
+                continue;
+            }
+            match m.get_mut("content") {
+                Some(Value::Array(blocks)) => {
+                    let texts = blocks.iter_mut().filter(|b| matches!(b["type"].as_str(), Some("text" | "input_text")));
+                    texts.filter_map(|b| b.get_mut("text")).for_each(&mut *f);
+                }
+                Some(c) => f(c),
+                None => {}
+            }
+        }
+    }
+}
+
 impl Held {
     pub fn take(body: &mut Value, known: &Calls) -> Self {
-        let mut held = Self { fields: vec![], system: vec![], calls: vec![] };
+        let mut held = Self { fields: vec![], system: vec![], reminders: vec![], calls: vec![] };
         for k in ["system", "instructions", "tools"] {
             if let Some(v) = body.get_mut(k) {
                 held.fields.push((k, v.take()));
             }
         }
         each_system(body, &mut |c| held.system.push(c.take()));
+        each_user_text(body, &mut |t| {
+            let ours = t.as_str().is_some_and(is_instructions);
+            held.reminders.push(ours.then(|| t.take()));
+        });
         each_past_call(body, &mut |a| {
             let written = known.written(a);
             if written.is_some() {
@@ -244,6 +284,12 @@ impl Held {
         each_past_call(body, &mut |a| {
             if let Some(Some(w)) = calls.next() {
                 *a = w;
+            }
+        });
+        let mut reminders = self.reminders.into_iter();
+        each_user_text(body, &mut |t| {
+            if let Some(Some(r)) = reminders.next() {
+                *t = r;
             }
         });
         let mut system = self.system.into_iter();

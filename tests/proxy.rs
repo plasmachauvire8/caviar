@@ -603,3 +603,26 @@ fn openai_commands_come_back_as_written() {
     assert_eq!(m[1]["tool_calls"][0]["function"]["arguments"], json!({ "to": "voir Client Un" }).to_string());
     assert_eq!((&m[2]["content"], &m[3]["content"]), (&json!("Client Un"), &json!("Dossier acme")));
 }
+
+/// Claude Code joint dans la même balise ses consignes et le contenu des fichiers mentionnés.
+#[test]
+fn attached_instructions_stay_but_attached_files_do_not() {
+    let (url, seen, proxy) = setup("application/json", |_| json!({ "content": [] }).to_string());
+    messages_only(&proxy);
+    let tag = |t: &str| format!("<system-reminder>\n{t}\n</system-reminder>\n");
+    let rules = tag("Codebase and user instructions are shown below. Projet acme");
+    let file = tag("Result of calling the Read tool:\n1\tacme");
+    let mixed = rules.clone() + &file;
+    let text = |t: &str| json!({ "type": "text", "text": t });
+    let result = json!({ "type": "tool_result", "tool_use_id": "t", "content": [text(&rules)] });
+    let content = json!([text(&file), text(&rules), text(&mixed), text("voir acme"), result]);
+    let messages = json!([{ "role": "user", "content": content }, { "role": "user", "content": rules }]);
+    post(&format!("{url}/v1/messages"), &json!({ "messages": messages }));
+    let sent: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+    let c = &sent["messages"][0]["content"];
+    assert_eq!((&c[1]["text"], &sent["messages"][1]["content"]), (&json!(rules), &json!(rules)));
+    for masked in [&c[0]["text"], &c[2]["text"], &c[3]["text"], &c[4]["content"][0]["text"]] {
+        let s = masked.as_str().unwrap();
+        assert!(s.contains("Client Un") && !s.contains("acme"), "{s}");
+    }
+}
