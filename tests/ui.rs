@@ -17,6 +17,8 @@ impl Bench {
         let mut app = App::new(&ctx, Store::load_from(path));
         assert!(app.workspace().options.note, "cochée par défaut");
         app.workspace().options.note = false; // les tests comparent le texte seul
+        // Les remplaçants attendus sont en français, quelle que soit la langue de Windows.
+        app.settings_mut().language = "fr".into();
         let mut b = Self { ctx, app, time: 0.0, alt: false };
         b.settle();
         b
