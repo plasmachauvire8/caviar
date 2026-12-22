@@ -111,6 +111,29 @@ fn buttons(ui: &mut Ui, t: &Theme, ok: &str, enabled: bool, cancel: &str) -> (bo
     .inner
 }
 
+/// Liste de dossiers modifiable : un par ligne, ou choisis avec « Ajouter un dossier… ».
+fn folder_list(ui: &mut Ui, label: &str, hint: &str, dirs: &mut Vec<String>) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button(tr("Ajouter un dossier…")).clicked() {
+                if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                    let d = d.display().to_string();
+                    if !dirs.iter().any(|p| p.trim().eq_ignore_ascii_case(&d)) {
+                        dirs.retain(|p| !p.trim().is_empty());
+                        dirs.push(d);
+                    }
+                }
+            }
+        });
+    });
+    let mut text = dirs.join("\n");
+    let edit = TextEdit::multiline(&mut text).hint_text(hint).desired_rows(2).desired_width(f32::INFINITY);
+    if ui.add(edit.font(egui::TextStyle::Monospace)).changed() {
+        *dirs = text.split('\n').map(str::to_owned).collect();
+    }
+}
+
 impl App {
     pub(super) fn show_modal(&mut self, ctx: &Context, t: &Theme) {
         let Some(mut modal) = self.modal.take() else { return };
@@ -556,27 +579,10 @@ impl App {
         }
         switch(ui, t, &mut g.allow_binary, tr("Laisser passer images et fichiers, sans les examiner"));
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(tr("Projets à anonymiser"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(tr("Ajouter un dossier…")).clicked() {
-                    if let Some(d) = rfd::FileDialog::new().pick_folder() {
-                        let d = d.display().to_string();
-                        if !g.projects.iter().any(|p| p.trim().eq_ignore_ascii_case(&d)) {
-                            g.projects.retain(|p| !p.trim().is_empty());
-                            g.projects.push(d);
-                        }
-                    }
-                }
-            });
-        });
-        let mut text = g.projects.join("\n");
-        let edit = TextEdit::multiline(&mut text).hint_text(tr("Un dossier par ligne ; vide : tous les projets")).desired_rows(2).desired_width(f32::INFINITY);
-        if ui.add(edit.font(egui::TextStyle::Monospace)).changed() {
-            g.projects = text.split('\n').map(str::to_owned).collect();
-        }
-        if g.projects.iter().any(|p| !p.trim().is_empty()) {
-            note(ui, tr("Les requêtes d'un autre dossier passent telles quelles ; celles qui n'annoncent aucun dossier restent anonymisées."), t.muted);
+        folder_list(ui, tr("Projets à anonymiser"), tr("Un dossier par ligne ; vide : tous les projets"), &mut g.projects);
+        folder_list(ui, tr("Projets à exclure"), tr("Un dossier par ligne ; sous-dossiers compris"), &mut g.excluded_projects);
+        if g.projects.iter().chain(&g.excluded_projects).any(|p| !p.trim().is_empty()) {
+            note(ui, tr("Les requêtes d'un dossier exclu ou hors de la liste passent telles quelles ; celles qui n'annoncent aucun dossier restent anonymisées."), t.muted);
         }
         let stopped = self.gateway.stopped;
         let restart = ui.horizontal(|ui| {

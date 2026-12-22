@@ -302,18 +302,29 @@ fn names_found_by_the_ai_are_replaced_and_restored() {
 /// et les requêtes sans dossier annoncé sont anonymisés.
 #[test]
 fn only_listed_projects_are_anonymized() {
-    use caviar::proxy::in_projects;
+    use caviar::proxy::selected;
     let req = |system: &str| json!({ "system": system, "messages": [{ "role": "user", "content": "acme" }] }).to_string().into_bytes();
     let projects = ["C:\\Projets\\CaviarTEST".to_owned()];
     let env = |dir: &str| format!("# Environment\n - Primary working directory: {dir}\n - Platform: win32");
-    assert!(in_projects(&req(&env("C:\\Projets\\CaviarTEST")), &projects));
-    assert!(in_projects(&req(&env("c:/projets/caviartest/src")), &projects), "sous-dossier, autre écriture");
-    assert!(!in_projects(&req(&env("C:\\Projets\\Autre")), &projects));
-    assert!(!in_projects(&req(&env("C:\\Projets\\CaviarTEST2")), &projects), "préfixe de nom seulement");
-    assert!(in_projects(&req("Génère un titre de session"), &projects), "aucun dossier annoncé : prudence");
-    assert!(in_projects(&req("<environment_context><cwd>C:\\Projets\\CaviarTEST</cwd></environment_context>"), &projects), "Codex");
-    assert!(in_projects(&req(&(env("C:\\Projets\\Autre") + "\nVoir C:\\Projets\\CaviarTEST\\notes.txt")), &projects), "projet cité");
-    assert!(in_projects(&req(&env("C:\\Projets\\Autre")), &[]), "liste vide : tout");
+    assert!(selected(&req(&env("C:\\Projets\\CaviarTEST")), &projects, &[]));
+    assert!(selected(&req(&env("c:/projets/caviartest/src")), &projects, &[]), "sous-dossier, autre écriture");
+    assert!(!selected(&req(&env("C:\\Projets\\Autre")), &projects, &[]));
+    assert!(!selected(&req(&env("C:\\Projets\\CaviarTEST2")), &projects, &[]), "préfixe de nom seulement");
+    assert!(selected(&req("Génère un titre de session"), &projects, &[]), "aucun dossier annoncé : prudence");
+    assert!(selected(&req("<environment_context><cwd>C:\\Projets\\CaviarTEST</cwd></environment_context>"), &projects, &[]), "Codex");
+    assert!(selected(&req(&(env("C:\\Projets\\Autre") + "\nVoir C:\\Projets\\CaviarTEST\\notes.txt")), &projects, &[]), "projet cité");
+    assert!(selected(&req(&env("C:\\Projets\\Autre")), &[], &[]), "liste vide : tout");
+
+    let out = ["C:\\Projets\\Public\\".to_owned()];
+    assert!(selected(&req(&env("C:\\Projets\\Autre")), &[], &out), "tout sauf les exclusions");
+    assert!(!selected(&req(&env("c:/projets/public/src")), &[], &out), "exclu, sous-dossier");
+    assert!(selected(&req(&env("C:\\Projets\\Public2")), &[], &out), "préfixe de nom seulement");
+    assert!(selected(&req("Génère un titre de session"), &[], &out), "aucun dossier annoncé : prudence");
+    let parent = ["C:\\Projets".to_owned()];
+    assert!(!selected(&req(&env("C:\\Projets\\Public")), &parent, &out), "l'exclusion l'emporte");
+    assert!(selected(&req(&env("C:\\Projets\\Autre")), &parent, &out));
+    let both = env("C:\\Projets\\Public") + "\n" + &env("C:\\Projets\\Autre");
+    assert!(selected(&req(&both), &[], &out), "un dossier non exclu suffit");
 
     let (url, seen, proxy) = setup("application/json", echo);
     let mut config = Config::new(proxy.config().rules.clone(), false);
@@ -365,6 +376,15 @@ fn hooks_protect_what_the_model_reads() {
 
     let other = json!({ "hook_event_name": "PostToolUse", "cwd": "C:\\Projets\\Autre", "tool_name": "Read", "tool_response": "acme" });
     assert_eq!(proxy.hook_answer(&other), json!({}), "autre projet");
+    let set = |excluded: &str| {
+        let mut config = Config::new(proxy.config().rules.clone(), false);
+        config.excluded_projects = vec![excluded.into()];
+        proxy.set_config(config);
+    };
+    set("C:\\Projets\\Autre");
+    assert_eq!(proxy.hook_answer(&other), json!({}), "projet exclu");
+    set("C:\\Projets\\Public");
+    assert_ne!(proxy.hook_answer(&other), json!({}), "aucune liste, non exclu : anonymisé");
 
     // Par HTTP, comme caviar-cli hook ; et la réponse prudente quand Caviar manque.
     let mut r = agent().post(format!("{url}{}", hook::PATH)).send(read.to_string()).unwrap();

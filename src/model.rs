@@ -139,11 +139,13 @@ pub struct GatewaySettings {
     pub messages_only: bool,
     /// Dossiers de projet dont les requêtes sont anonymisées ; vide : toutes.
     pub projects: Vec<String>,
+    /// Dossiers de projet laissés tels quels, même sous un dossier de `projects`.
+    pub excluded_projects: Vec<String>,
 }
 
 impl Default for GatewaySettings {
     fn default() -> Self {
-        Self { enabled: false, port: 8484, strict: false, allow_binary: false, messages_only: false, projects: vec![] }
+        Self { enabled: false, port: 8484, strict: false, allow_binary: false, messages_only: false, projects: vec![], excluded_projects: vec![] }
     }
 }
 

@@ -2,7 +2,7 @@
 //! bureau Claude) : résultats d'outils anonymisés avant que le modèle les lise, entrées
 //! d'outils restaurées avant d'agir sur le poste, message non anonymisé bloqué.
 //! `caviar-cli hook` transmet chaque appel à Caviar ; sans réponse, il refuse lui-même.
-use super::{body, dir_in_projects, journal::Part, Proxy};
+use super::{body, dir_selected, journal::Part, Proxy};
 use crate::lang::tr;
 use crate::trf;
 use fancy_regex::Regex;
@@ -89,8 +89,8 @@ impl Proxy {
     pub fn hook_answer(&self, input: &Value) -> Value {
         let config = self.config();
         let cwd = input["cwd"].as_str().unwrap_or("");
-        // Passerelle coupée, ou projet hors de la liste : rien à faire.
-        if !config.anonymize || !dir_in_projects(cwd, &config.projects) {
+        // Passerelle coupée, ou projet hors de la liste ou exclu : rien à faire.
+        if !config.anonymize || !dir_selected(cwd, &config.projects, &config.excluded_projects) {
             return json!({});
         }
         let failed = |e: String| closed(input, &trf!("Caviar : {e}", e = e));

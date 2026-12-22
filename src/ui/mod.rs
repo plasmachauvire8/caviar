@@ -715,6 +715,7 @@ impl App {
     }
 
     fn control(&self) -> gateway::Control {
+        let folders = |l: &[String]| -> Vec<String> { l.iter().map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()).collect() };
         let (s, w) = (&self.settings, &self.workspaces[self.active]);
         gateway::Control {
             ready: !self.store.is_locked(),
@@ -726,7 +727,8 @@ impl App {
             options: crate::engine::Options { strict: s.gateway.strict || w.options.strict, ..w.options.clone() },
             exclusions: s.exclusions.clone(),
             ai: s.ai.analysis.then(|| s.ai.clone()),
-            projects: s.gateway.projects.iter().map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()).collect(),
+            projects: folders(&s.gateway.projects),
+            excluded_projects: folders(&s.gateway.excluded_projects),
         }
     }
 

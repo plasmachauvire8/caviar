@@ -52,15 +52,17 @@ pub struct Config {
     pub messages_only: bool,
     /// Analyse de chaque requête par un modèle, en plus des règles.
     pub ai: Option<AiSettings>,
-    /// Dossiers de projet à anonymiser ; vide : tous. Voir `in_projects`.
+    /// Dossiers de projet à anonymiser ; vide : tous. Voir `selected`.
     pub projects: Vec<String>,
+    /// Dossiers de projet laissés tels quels ; l'emporte sur `projects`.
+    pub excluded_projects: Vec<String>,
     /// Faux : Caviar n'a pas encore donné ses listes (coffre fermé) ; tout est refusé.
     pub ready: bool,
 }
 
 impl Config {
     pub fn new(rules: Rules, allow_binary: bool) -> Self {
-        Self { rules, anonymize: true, allow_binary, messages_only: false, ai: None, projects: vec![], ready: true }
+        Self { rules, anonymize: true, allow_binary, messages_only: false, ai: None, projects: vec![], excluded_projects: vec![], ready: true }
     }
 
     /// Réglages reçus de Caviar.
@@ -78,6 +80,7 @@ impl Config {
             messages_only: c.messages_only,
             ai: c.ai,
             projects: c.projects,
+            excluded_projects: c.excluded_projects,
             ready: c.ready,
         }
     }
@@ -188,10 +191,15 @@ fn under_any(dir: &str, projects: &[String]) -> bool {
     projects.iter().any(|p| dir == p || dir.starts_with(&format!("{p}\\")))
 }
 
-/// Un dossier de travail (celui d'un hook) fait-il partie des projets ? Liste vide : oui.
-pub fn dir_in_projects(dir: &str, projects: &[String]) -> bool {
-    let projects: Vec<String> = projects.iter().map(|p| normalize(p)).filter(|p| !p.is_empty()).collect();
-    projects.is_empty() || under_any(&normalize(dir), &projects)
+fn normalize_all(dirs: &[String]) -> Vec<String> {
+    dirs.iter().map(|p| normalize(p)).filter(|p| !p.is_empty()).collect()
+}
+
+/// Faut-il anonymiser ce dossier de travail (celui d'un hook) ? Oui s'il n'est pas exclu et
+/// fait partie des projets ; liste de projets vide : tous.
+pub fn dir_selected(dir: &str, projects: &[String], excluded: &[String]) -> bool {
+    let (dir, projects) = (normalize(dir), normalize_all(projects));
+    !under_any(&dir, &normalize_all(excluded)) && (projects.is_empty() || under_any(&dir, &projects))
 }
 
 /// Dossiers de travail annoncés dans la requête : « Primary working directory: … » de
@@ -213,19 +221,23 @@ fn working_dirs(body: &Value) -> Vec<String> {
     out
 }
 
-/// Faut-il anonymiser cette requête ? Oui sans liste de projets. Sinon, par prudence, oui
-/// aussi quand la requête n'annonce aucun dossier de travail (titre de session, requêtes
+/// Faut-il anonymiser cette requête ? Non quand tous les dossiers de travail qu'elle annonce
+/// sont exclus. Sinon, oui sans liste de projets. Avec une liste, par prudence, oui aussi quand la requête n'annonce aucun dossier de travail (titre de session, requêtes
 /// annexes) ou quand le chemin d'un projet de la liste y figure ; non seulement quand elle
 /// vient d'un dossier hors de la liste.
-pub fn in_projects(raw: &[u8], projects: &[String]) -> bool {
-    if projects.is_empty() {
+pub fn selected(raw: &[u8], projects: &[String], excluded: &[String]) -> bool {
+    let (projects, excluded) = (normalize_all(projects), normalize_all(excluded));
+    if projects.is_empty() && excluded.is_empty() {
         return true;
     }
     let Ok(body) = serde_json::from_slice::<Value>(raw) else { return true };
-    let projects: Vec<String> = projects.iter().map(|p| normalize(p)).filter(|p| !p.is_empty()).collect();
-    let under = |dir: &str| under_any(dir, &projects);
     let dirs = working_dirs(&body);
-    if dirs.is_empty() || dirs.iter().any(|d| under(d)) {
+    if !dirs.is_empty() && dirs.iter().all(|d| under_any(d, &excluded)) {
+        return false;
+    }
+    // Un dossier exclu ne compte pas comme projet, même sous un dossier de la liste.
+    let ours = |d: &String| under_any(d, &projects) && !under_any(d, &excluded);
+    if projects.is_empty() || dirs.is_empty() || dirs.iter().any(ours) {
         return true;
     }
     // Un projet de la liste cité ailleurs dans la requête : anonymiser aussi.
@@ -308,7 +320,7 @@ impl Proxy {
         // Passerelle coupée : rien n'est lu ni modifié, à l'aller comme au retour.
         let rules = match config.anonymize {
             false => None,
-            true if method == Method::Post && !in_projects(&raw, &config.projects) => {
+            true if method == Method::Post && !selected(&raw, &config.projects, &config.excluded_projects) => {
                 (self.log)(false, format!("{path} : {}", tr("autre projet, transmis tel quel")));
                 None
             }

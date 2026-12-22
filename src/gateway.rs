@@ -27,6 +27,8 @@ pub struct Control {
     pub ai: Option<AiSettings>,
     /// Dossiers de projet à anonymiser ; vide : tous.
     pub projects: Vec<String>,
+    /// Dossiers de projet laissés tels quels ; l'emporte sur `projects`.
+    pub excluded_projects: Vec<String>,
 }
 
 /// Passerelle en service, pour les raccourcis globaux (fenêtre masquée comprise).
