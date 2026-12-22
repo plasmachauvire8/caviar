@@ -501,3 +501,85 @@ fn hooks_are_in_the_journal() {
     let sources: Vec<_> = proxy.journal.as_ref().unwrap().list().iter().map(|e| e.source.clone()).collect();
     assert_eq!(sources, ["Message bloqué", "Bash", "Bash"]);
 }
+
+/// Passerelle réduite aux messages et aux résultats d'outils.
+fn messages_only(proxy: &Proxy) {
+    let mut config = Config::new(proxy.config().rules.clone(), false);
+    config.messages_only = true;
+    proxy.set_config(config);
+}
+
+#[test]
+fn commands_and_instructions_stay_as_they_are() {
+    // Le modèle répond par une commande qui cite le remplaçant reçu, et une autre en clair.
+    let (url, seen, proxy) = setup("application/json", |_| {
+        json!({ "content": [
+            { "type": "text", "text": "Je regarde Client Un" },
+            { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "ls Client Un", "description": "x" } },
+            { "type": "tool_use", "id": "t2", "name": "Bash", "input": { "command": "grep user=paul log" } },
+        ] })
+        .to_string()
+    });
+    messages_only(&proxy);
+    let system = json!([{ "type": "text", "text": "Dossier acme" }]);
+    let tools = json!([{ "name": "Bash", "description": "outil acme" }]);
+    let ask = json!({ "role": "user", "content": "Écris à acme" });
+    let (_, answer) = post(&format!("{url}/v1/messages"), &json!({ "system": system, "tools": tools, "messages": [ask] }));
+    let sent: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+    assert_eq!((&sent["system"], &sent["tools"]), (&system, &tools));
+    assert_eq!(sent["messages"][0]["content"], "Écris à Client Un");
+    // Rendu à l'utilisateur et au poste : vraies valeurs.
+    let mut said: Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(said["content"][0]["text"], "Je regarde acme");
+    assert_eq!(said["content"][1]["input"]["command"], "ls acme");
+
+    // Tour suivant ; l'outil a rangé les champs dans un autre ordre.
+    said["content"][1]["input"] = json!({ "description": "x", "command": "ls acme" });
+    let content = said["content"].take();
+    let result = json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "acme user=marie" }]);
+    let unknown = json!([{ "type": "tool_use", "id": "t0", "name": "Bash", "input": { "command": "cat acme" } }]);
+    let messages = json!([ask, { "role": "assistant", "content": content }, { "role": "user", "content": result },
+        { "role": "assistant", "content": unknown }]);
+    post(&format!("{url}/v1/messages"), &json!({ "system": system, "tools": tools, "messages": messages }));
+    let sent: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+    let m = &sent["messages"];
+    assert_eq!(m[1]["content"][0]["text"], "Je regarde Client Un");
+    assert_eq!(m[1]["content"][1]["input"], json!({ "command": "ls Client Un", "description": "x" }));
+    assert_eq!(m[1]["content"][2]["input"]["command"], "grep user=paul log", "écrite par le modèle : intacte");
+    let result = m[2]["content"][0]["content"].as_str().unwrap();
+    assert!(result.starts_with("Client Un user=") && !result.contains("marie"), "{result}");
+    assert_eq!(m[3]["content"][0]["input"]["command"], "cat Client Un", "appel inconnu : anonymisé");
+}
+
+#[test]
+fn streamed_commands_come_back_as_written() {
+    let (url, seen, proxy) = setup("text/event-stream", anthropic_stream);
+    messages_only(&proxy);
+    let ask = json!({ "role": "user", "content": "voir acme et jean@acme.fr" });
+    let (_, answer) = post(&format!("{url}/v1/messages"), &json!({ "messages": [ask] }));
+    let first: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+    let args: Value = serde_json::from_str(&deltas(&answer, "partial_json")).unwrap();
+    assert_eq!(args["to"], ask["content"]);
+    let call = json!({ "role": "assistant", "content": [{ "type": "tool_use", "id": "t", "name": "x", "input": args }] });
+    post(&format!("{url}/v1/messages"), &json!({ "messages": [ask, call] }));
+    let sent: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+    assert_eq!(sent["messages"][1]["content"][0]["input"]["to"], first["messages"][0]["content"]);
+}
+
+#[test]
+fn openai_commands_come_back_as_written() {
+    let (url, seen, proxy) = setup("text/event-stream", openai_stream);
+    messages_only(&proxy);
+    let ask = json!({ "role": "user", "content": "voir acme" });
+    post(&format!("{url}/v1/chat/completions"), &json!({ "messages": [ask] }));
+    seen.recv().unwrap();
+    let args = json!({ "to": "voir acme" }).to_string();
+    let call = json!({ "role": "assistant", "content": null, "tool_calls": [{ "id": "c", "type": "function", "function": { "name": "x", "arguments": args } }] });
+    let system = json!({ "role": "system", "content": "Dossier acme" });
+    let output = json!({ "role": "tool", "tool_call_id": "c", "content": "acme" });
+    post(&format!("{url}/v1/chat/completions"), &json!({ "messages": [ask, call, output, system] }));
+    let sent: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+    let m = &sent["messages"];
+    assert_eq!(m[1]["tool_calls"][0]["function"]["arguments"], json!({ "to": "voir Client Un" }).to_string());
+    assert_eq!((&m[2]["content"], &m[3]["content"]), (&json!("Client Un"), &json!("Dossier acme")));
+}

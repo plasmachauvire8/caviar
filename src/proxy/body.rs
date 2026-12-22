@@ -5,7 +5,8 @@ use crate::engine::{self, detectors::Detector, Keyword, Mapping, Options, Reques
 use crate::lang::tr;
 use crate::proxy::journal::Part;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Champs de structure, transmis tels quels. Sans effet dans les arguments d'un outil,
 /// où les mêmes noms peuvent porter des données (`{"name": "marie"}`).
@@ -110,6 +111,147 @@ pub fn texts(body: &Value) -> Vec<String> {
 /// Applique `f` à chaque chaîne non structurelle d'une valeur (contenu binaire compris).
 pub fn each_string(v: &mut Value, f: &mut dyn FnMut(&mut String)) {
     let _ = walk(v, false, true, f);
+}
+
+/// Appels d'outils écrits par le modèle. Restaurés avant d'agir sur le poste, ils reviennent
+/// ainsi dans la conversation au tour suivant : le modèle doit alors retrouver les siens, au
+/// caractère près. Clé : empreinte de l'appel restauré ; valeur : ce que le modèle avait écrit,
+/// `None` si la restauration n'y avait rien changé.
+#[derive(Default)]
+pub struct Calls(HashMap<u64, Option<Value>>);
+
+/// Arguments sous une forme unique : objet, qu'ils soient ou non écrits dans une chaîne.
+fn parsed(args: &Value) -> Value {
+    let inner = args.as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(Value::is_object);
+    inner.unwrap_or_else(|| args.clone())
+}
+
+/// Insensible à l'ordre des champs, qu'un outil peut changer.
+fn call_key(args: &Value) -> u64 {
+    let mut v = parsed(args);
+    v.sort_all_objects();
+    let mut h = DefaultHasher::new();
+    v.to_string().hash(&mut h);
+    h.finish()
+}
+
+/// Visite les arguments de chaque appel d'outil, toujours dans le même ordre.
+fn each_call(v: &mut Value, f: &mut dyn FnMut(&mut Value)) {
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(|x| each_call(x, f)),
+        Value::Object(o) => {
+            let field = match o.get("type").and_then(Value::as_str) {
+                Some("tool_use" | "server_tool_use" | "mcp_tool_use" | "custom_tool_call") => "input",
+                Some("local_shell_call" | "shell_call") => "action",
+                // Fonctions d'OpenAI, dans les deux API.
+                _ => "arguments",
+            };
+            match o.get_mut(field) {
+                Some(args) => f(args),
+                None => o.values_mut().for_each(|x| each_call(x, f)),
+            }
+        }
+        _ => {}
+    }
+}
+
+impl Calls {
+    /// Retient un appel : `written` par le modèle, `restored` pour l'outil.
+    pub fn learn(&mut self, written: &Value, restored: &Value) {
+        let known = self.0.entry(call_key(restored)).or_default();
+        if parsed(written) != parsed(restored) {
+            *known = Some(parsed(written));
+        }
+    }
+
+    /// Retient tous les appels d'une réponse, avant et après restauration.
+    pub fn learn_all(&mut self, written: &mut Value, restored: &mut Value) {
+        let mut all = vec![];
+        each_call(written, &mut |a| all.push(a.clone()));
+        let mut all = all.into_iter();
+        each_call(restored, &mut |a| {
+            if let Some(w) = all.next() {
+                self.learn(&w, a);
+            }
+        });
+    }
+
+    /// Ce que le modèle avait écrit ; `None` : appel inconnu.
+    fn written(&self, args: &Value) -> Option<Value> {
+        match self.0.get(&call_key(args))? {
+            None => Some(args.clone()),
+            Some(w) if args.is_string() && !w.is_string() => Some(w.to_string().into()),
+            Some(w) => Some(w.clone()),
+        }
+    }
+}
+
+/// Parties d'une requête mises de côté pour n'être ni analysées ni anonymisées : consignes de
+/// l'outil, définitions d'outils, appels écrits par le modèle. Restent les messages, le texte
+/// des réponses et les résultats d'outils. Un appel inconnu (Caviar relancé depuis) reste aussi :
+/// il contient peut-être des valeurs restaurées.
+pub struct Held {
+    fields: Vec<(&'static str, Value)>,
+    /// Contenu des messages « system » et « developer », dans l'ordre.
+    system: Vec<Value>,
+    calls: Vec<Option<Value>>,
+}
+
+const LISTS: [&str; 2] = ["messages", "input"];
+
+fn each_system(body: &mut Value, f: &mut dyn FnMut(&mut Value)) {
+    for list in LISTS {
+        for m in body.get_mut(list).and_then(Value::as_array_mut).into_iter().flatten() {
+            if matches!(m["role"].as_str(), Some("system" | "developer")) {
+                if let Some(c) = m.get_mut("content") {
+                    f(c);
+                }
+            }
+        }
+    }
+}
+
+fn each_past_call(body: &mut Value, f: &mut dyn FnMut(&mut Value)) {
+    for list in LISTS {
+        if let Some(l) = body.get_mut(list) {
+            each_call(l, f);
+        }
+    }
+}
+
+impl Held {
+    pub fn take(body: &mut Value, known: &Calls) -> Self {
+        let mut held = Self { fields: vec![], system: vec![], calls: vec![] };
+        for k in ["system", "instructions", "tools"] {
+            if let Some(v) = body.get_mut(k) {
+                held.fields.push((k, v.take()));
+            }
+        }
+        each_system(body, &mut |c| held.system.push(c.take()));
+        each_past_call(body, &mut |a| {
+            let written = known.written(a);
+            if written.is_some() {
+                *a = Value::Null;
+            }
+            held.calls.push(written);
+        });
+        held
+    }
+
+    pub fn put_back(self, body: &mut Value) {
+        // Les appels d'abord : la visite doit retrouver le corps tel que `take` l'a laissé.
+        let mut calls = self.calls.into_iter();
+        each_past_call(body, &mut |a| {
+            if let Some(Some(w)) = calls.next() {
+                *a = w;
+            }
+        });
+        let mut system = self.system.into_iter();
+        each_system(body, &mut |c| *c = system.next().unwrap_or_default());
+        for (k, v) in self.fields {
+            body[k] = v;
+        }
+    }
 }
 
 /// Contenu que le moteur ne sait pas lire.

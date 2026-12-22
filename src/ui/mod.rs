@@ -720,6 +720,7 @@ impl App {
             ready: !self.store.is_locked(),
             anonymize: s.gateway.enabled,
             allow_binary: s.gateway.allow_binary,
+            messages_only: s.gateway.messages_only,
             keywords: w.keywords.clone(),
             detectors: w.detectors.iter().map(Into::into).collect(),
             options: crate::engine::Options { strict: s.gateway.strict || w.options.strict, ..w.options.clone() },

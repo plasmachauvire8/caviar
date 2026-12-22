@@ -7,7 +7,7 @@ pub mod hook;
 pub mod journal;
 mod stream;
 
-use body::Rules;
+use body::{Calls, Held, Rules};
 use journal::{Journal, Part};
 use crate::engine::{Keyword, Kind, Mapping};
 use crate::gateway::Control;
@@ -48,6 +48,8 @@ pub struct Config {
     /// Faux : tout passe tel quel, sans anonymisation ni restauration.
     pub anonymize: bool,
     pub allow_binary: bool,
+    /// N'anonymiser que la conversation et les résultats d'outils : voir `Held`.
+    pub messages_only: bool,
     /// Analyse de chaque requête par un modèle, en plus des règles.
     pub ai: Option<AiSettings>,
     /// Dossiers de projet à anonymiser ; vide : tous. Voir `in_projects`.
@@ -58,7 +60,7 @@ pub struct Config {
 
 impl Config {
     pub fn new(rules: Rules, allow_binary: bool) -> Self {
-        Self { rules, anonymize: true, allow_binary, ai: None, projects: vec![], ready: true }
+        Self { rules, anonymize: true, allow_binary, messages_only: false, ai: None, projects: vec![], ready: true }
     }
 
     /// Réglages reçus de Caviar.
@@ -69,7 +71,15 @@ impl Config {
             exclusions: c.exclusions.iter().map(|e| e.to_lowercase()).collect(),
             options: crate::engine::Options { note: false, ..c.options },
         };
-        Self { rules, anonymize: c.anonymize, allow_binary: c.allow_binary, ai: c.ai, projects: c.projects, ready: c.ready }
+        Self {
+            rules,
+            anonymize: c.anonymize,
+            allow_binary: c.allow_binary,
+            messages_only: c.messages_only,
+            ai: c.ai,
+            projects: c.projects,
+            ready: c.ready,
+        }
     }
 }
 
@@ -93,6 +103,8 @@ pub struct Proxy {
     /// Ce qui a repéré la valeur de chaque remplaçant, pour l'historique : le moteur ne voit
     /// que des mots-clés dans les noms de l'IA, et que des jetons au retour.
     origins: Mutex<HashMap<String, String>>,
+    /// Appels d'outils restaurés, à rendre au modèle comme il les avait écrits.
+    calls: Mutex<Calls>,
     /// Empreintes des textes rendus anonymisés à l'utilisateur, à recoller : voir `issue`.
     issued: Mutex<HashSet<u64>>,
     /// Modèle d'IA, chargé une fois et partagé avec l'interface.
@@ -121,6 +133,7 @@ impl Proxy {
             upstream,
             ai: Mutex::default(),
             origins: Mutex::default(),
+            calls: Mutex::default(),
             issued: Mutex::default(),
             models: Arc::default(),
             log: Box::new(|error, line| eprintln!("{}{line}", if error { "caviar : " } else { "" })),
@@ -339,7 +352,11 @@ impl Proxy {
             .ok()
             .filter(Value::is_object)
             .ok_or_else(|| (400, tr("requête illisible : rien n'est transmis").to_owned()))?;
+        let held = config.messages_only.then(|| Held::take(&mut body, &self.calls.lock().unwrap_or_else(PoisonError::into_inner)));
         let (rules, parts) = self.anonymize_body(config, &mut body, path, config.allow_binary)?;
+        if let Some(h) = held {
+            h.put_back(&mut body);
+        }
         Ok((body.to_string().into_bytes(), rules, parts))
     }
 
@@ -507,7 +524,7 @@ impl Proxy {
             let reader = BufReader::new(body.into_with_config().limit(u64::MAX).reader());
             let done = match rules {
                 Some(rules) => {
-                    let mut restorer = stream::Restorer::new(rules, &map);
+                    let mut restorer = stream::Restorer::new(rules, &map, &self.calls);
                     let done = stream_restored(request.into_writer(), status, &headers, reader, &mut restorer);
                     note(restorer.into_parts()); // même interrompu : ce qui est passé est passé
                     done
@@ -526,7 +543,10 @@ impl Proxy {
         let raw = match (rules, serde_json::from_slice::<Value>(&raw)) {
             (None, _) => raw,
             (Some(rules), Ok(mut v)) => {
-                note(rules.restore(&mut v, &map));
+                let mut written = v.clone();
+                let parts = rules.restore(&mut v, &map);
+                self.calls.lock().unwrap_or_else(PoisonError::into_inner).learn_all(&mut written, &mut v);
+                note(parts);
                 v.to_string().into_bytes()
             }
             (Some(rules), Err(_)) => rules.restore_text(&String::from_utf8_lossy(&raw), &map).0.into_bytes(),

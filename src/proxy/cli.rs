@@ -18,6 +18,8 @@ de partir, les réponses restaurées au retour.
       --map <fichier>     garder les correspondances, chiffrées pour ce compte Windows
       --strict            remplacer aussi les éléments « à vérifier »
       --allow-binary      laisser passer images et fichiers, sans les examiner
+      --messages-only     n'anonymiser que messages et résultats d'outils ; consignes et
+                          commandes restent telles quelles
       --ai                analyser aussi chaque requête avec le modèle GLiNER local
       --lang <code>       langue des messages
   -h, --help              cette aide")
@@ -28,6 +30,7 @@ fn start(args: Vec<String>) -> Result<Option<(u16, Proxy)>, String> {
     let mut ai = false;
     let (mut upstream, mut lists_file, mut map_file) = (None, None, None);
     let (mut strict, mut allow_binary) = (false, false);
+    let mut messages_only = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| trf!("valeur manquante après {option}", option = arg));
@@ -43,6 +46,7 @@ fn start(args: Vec<String>) -> Result<Option<(u16, Proxy)>, String> {
             "--lang" => drop(lang::set(&value()?)),
             "--strict" => strict = true,
             "--allow-binary" => allow_binary = true,
+            "--messages-only" => messages_only = true,
             "--ai" => ai = true,
             _ => return Err(trf!("option inconnue : {option}", option = arg.split('=').next().unwrap_or(""))),
         }
@@ -63,6 +67,7 @@ fn start(args: Vec<String>) -> Result<Option<(u16, Proxy)>, String> {
         options: crate::engine::Options { strict, note: false, ..w.options },
     };
     let mut config = Config::new(rules, allow_binary);
+    config.messages_only = messages_only;
     config.ai = ai.then(|| AiSettings { analysis: true, ..Default::default() });
     let mut proxy = Proxy::new(config, upstream);
     proxy.mapping = Mutex::new(mapping);

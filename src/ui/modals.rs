@@ -550,6 +550,10 @@ impl App {
         let g = &mut self.settings.gateway;
         switch(ui, t, &mut g.enabled, tr("Anonymiser les requêtes et restaurer les réponses (sinon tout passe tel quel)"));
         switch(ui, t, &mut g.strict, tr("Remplacer aussi les éléments « à vérifier »"));
+        switch(ui, t, &mut g.messages_only, tr("Seulement les messages et les résultats d'outils ; commandes laissées intactes"));
+        if g.messages_only {
+            note(ui, tr("Les consignes de l'outil partent en clair : dossier de travail, nom d'utilisateur, état git."), t.warn);
+        }
         switch(ui, t, &mut g.allow_binary, tr("Laisser passer images et fichiers, sans les examiner"));
         ui.add_space(4.0);
         ui.horizontal(|ui| {

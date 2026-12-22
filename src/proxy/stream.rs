@@ -1,11 +1,12 @@
 //! Restauration d'une réponse en flux (évènements SSE). Une valeur de remplacement peut
 //! être coupée entre deux morceaux : le texte n'est rendu que jusqu'au dernier espace,
 //! et les arguments d'outil seulement quand ils sont complets.
-use crate::proxy::body::Rules;
+use crate::proxy::body::{Calls, Rules};
 use crate::engine::Mapping;
 use crate::proxy::journal::Part;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
 
 /// (choix ou bloc, rang de l'appel d'outil)
 type Slot = (u64, u64);
@@ -13,6 +14,8 @@ type Slot = (u64, u64);
 pub struct Restorer<'a> {
     rules: &'a Rules,
     map: &'a Mapping,
+    /// Retenus avant l'envoi : l'outil peut répondre aussitôt.
+    known: &'a Mutex<Calls>,
     /// Valeurs de remplacement contenant un espace, à ne pas couper.
     spaced: Vec<String>,
     text: BTreeMap<u64, String>,
@@ -55,10 +58,10 @@ fn anthropic_delta(index: u64, delta: Value) -> String {
 }
 
 impl<'a> Restorer<'a> {
-    pub fn new(rules: &'a Rules, map: &'a Mapping) -> Self {
+    pub fn new(rules: &'a Rules, map: &'a Mapping, known: &'a Mutex<Calls>) -> Self {
         let words = rules.keywords.iter().map(|k| &k.replace).chain(map.tokens.entries().map(|(_, t)| t));
         let spaced = words.filter(|w| w.contains(char::is_whitespace)).cloned().collect();
-        Self { rules, map, spaced, text: BTreeMap::new(), arguments: BTreeMap::new(), texts: BTreeMap::new(), calls: vec![] }
+        Self { rules, map, known, spaced, text: BTreeMap::new(), arguments: BTreeMap::new(), texts: BTreeMap::new(), calls: vec![] }
     }
 
     /// Ajoute un morceau et rend ce qui est prêt, restauré.
@@ -79,6 +82,20 @@ impl<'a> Restorer<'a> {
         part.count += rows.iter().map(|r| r.count).sum::<usize>();
         part.rows.extend(rows);
         text
+    }
+
+    /// Restaure les arguments complets d'un appel d'outil et les retient.
+    fn call(&mut self, args: &str) -> String {
+        let out = self.rules.restore_arguments(args, self.map, &mut self.calls);
+        self.known.lock().unwrap_or_else(PoisonError::into_inner).learn(&args.into(), &out.as_str().into());
+        out
+    }
+
+    /// Restaure un évènement entier, appels d'outils compris.
+    fn whole(&mut self, v: &mut Value) {
+        let mut written = v.clone();
+        self.rules.restore(v, self.map);
+        self.known.lock().unwrap_or_else(PoisonError::into_inner).learn_all(&mut written, v);
     }
 
     /// Ce que le flux a apporté jusqu'ici, avant et après restauration.
@@ -128,12 +145,12 @@ impl<'a> Restorer<'a> {
                     out += &anthropic_delta(index, json!({ "type": "text_delta", "text": text }));
                 }
                 if let Some(a) = self.arguments.remove(&(index, 0)) {
-                    let a = self.rules.restore_arguments(&a, self.map, &mut self.calls);
+                    let a = self.call(&a);
                     out += &anthropic_delta(index, json!({ "type": "input_json_delta", "partial_json": a }));
                 }
                 return out + &event(name, data);
             }
-            _ => drop(self.rules.restore(&mut v, self.map)),
+            _ => self.whole(&mut v),
         }
         event(name, &v.to_string())
     }
@@ -163,10 +180,10 @@ impl<'a> Restorer<'a> {
                 c["delta"]["content"] = (shown + &rest).into();
             }
             let slots: Vec<Slot> = self.arguments.keys().filter(|s| s.0 == index).copied().collect();
-            let calls: Vec<Value> = slots
-                .iter()
-                .filter_map(|s| Some((s.1, self.arguments.remove(s)?)))
-                .map(|(i, a)| json!({ "index": i, "function": { "arguments": self.rules.restore_arguments(&a, self.map, &mut self.calls) } }))
+            let whole: Vec<(u64, String)> = slots.iter().filter_map(|s| Some((s.1, self.arguments.remove(s)?))).collect();
+            let calls: Vec<Value> = whole
+                .into_iter()
+                .map(|(i, a)| json!({ "index": i, "function": { "arguments": self.call(&a) } }))
                 .collect();
             if !calls.is_empty() {
                 c["delta"]["tool_calls"] = calls.into();
@@ -208,7 +225,7 @@ impl<'a> Restorer<'a> {
                 let all = self.arguments.remove(&(output, 0)).unwrap_or_default();
                 let mut d = v.clone();
                 d["type"] = "response.function_call_arguments.delta".into();
-                d["delta"] = self.rules.restore_arguments(&all, self.map, &mut self.calls).into();
+                d["delta"] = self.call(&all).into();
                 if let Some(o) = d.as_object_mut() {
                     o.remove("arguments");
                 }
@@ -220,7 +237,7 @@ impl<'a> Restorer<'a> {
             }
             _ => {}
         }
-        self.rules.restore(&mut v, self.map);
+        self.whole(&mut v);
         out + &event(name, &v.to_string())
     }
 

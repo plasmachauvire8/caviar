@@ -17,6 +17,8 @@ pub struct Control {
     /// Vrai : requêtes anonymisées, réponses restaurées. Faux : tout passe tel quel.
     pub anonymize: bool,
     pub allow_binary: bool,
+    /// Seulement la conversation et les résultats d'outils.
+    pub messages_only: bool,
     pub keywords: Vec<Keyword>,
     pub detectors: Vec<StoredDetector>,
     pub options: Options,

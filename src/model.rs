@@ -134,13 +134,16 @@ pub struct GatewaySettings {
     pub strict: bool,
     /// Laisser passer images et fichiers, sans les examiner.
     pub allow_binary: bool,
+    /// N'anonymiser que les messages et les résultats d'outils ; consignes, définitions d'outils
+    /// et commandes restent telles quelles.
+    pub messages_only: bool,
     /// Dossiers de projet dont les requêtes sont anonymisées ; vide : toutes.
     pub projects: Vec<String>,
 }
 
 impl Default for GatewaySettings {
     fn default() -> Self {
-        Self { enabled: false, port: 8484, strict: false, allow_binary: false, projects: vec![] }
+        Self { enabled: false, port: 8484, strict: false, allow_binary: false, messages_only: false, projects: vec![] }
     }
 }
 
