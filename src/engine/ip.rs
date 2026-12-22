@@ -1,7 +1,7 @@
 //! IPv4 : remplacement cohérent, dans la même plage (privée reste privée).
 use super::Options;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::ops::Range;
 
@@ -153,7 +153,11 @@ impl IpMap {
         let (prefix, last) = prefix_of(addr);
         let (table, key) = if o.ip_keep_host { (&mut self.prefixes, prefix) } else { (&mut self.hosts, addr) };
         if !table.fwd.contains_key(key) {
-            let new = fresh(table, range, o.ip_keep_host)?;
+            // Aucun réseau /24 d'origine connu, celui-ci compris : un remplaçant dans le même
+            // réseau que l'original le laisserait deviner, ou serait l'original lui-même.
+            let mut origins: HashSet<&str> = table.fwd.keys().map(|k| if o.ip_keep_host { k.as_str() } else { prefix_of(k).0 }).collect();
+            origins.insert(prefix);
+            let new = fresh(table, range, o.ip_keep_host, &origins)?;
             table.fwd.insert(key.to_owned(), new.clone());
             table.rev.insert(new, key.to_owned());
         }
@@ -170,10 +174,14 @@ impl IpMap {
     }
 }
 
-/// Valeur jamais utilisée, ni comme remplaçant ni comme adresse d'origine connue.
-fn fresh(t: &Bi, range: Option<Net>, as_prefix: bool) -> Option<String> {
+/// Valeur jamais utilisée, ni comme remplaçant ni comme adresse d'origine connue, et hors
+/// des réseaux /24 d'origine (`origins`, notés a.b.c).
+fn fresh(t: &Bi, range: Option<Net>, as_prefix: bool, origins: &HashSet<&str>) -> Option<String> {
     for _ in 0..20_000 {
         let ip = Ipv4Addr::from(random_in(range)).to_string();
+        if origins.contains(prefix_of(&ip).0) {
+            continue;
+        }
         let v = if as_prefix { prefix_of(&ip).0.to_owned() } else { ip };
         if !t.rev.contains_key(&v) && !t.fwd.contains_key(&v) {
             return Some(v);
@@ -182,8 +190,35 @@ fn fresh(t: &Bi, range: Option<Net>, as_prefix: bool) -> Option<String> {
     // Plage pleine (192.168.0.0/16 n'a que 256 réseaux) : une autre plage plutôt qu'un
     // doublon, qui rendrait la restauration fausse.
     match range {
-        Some(r) if r != LOCAL[0] => fresh(t, Some(LOCAL[0]), as_prefix),
-        Some(_) => fresh(t, None, as_prefix),
+        Some(r) if r != LOCAL[0] => fresh(t, Some(LOCAL[0]), as_prefix, origins),
+        Some(_) => fresh(t, None, as_prefix, origins),
         None => None,
+    }
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+
+    /// Le remplaçant d'une adresse n'est jamais dans un réseau /24 d'origine : ni le sien,
+    /// ni celui d'une autre adresse déjà vue. 192.168.0.0/16 n'a que 256 réseaux : sans
+    /// cette règle, un tirage sur 256 retombait dans 192.168.1.x.
+    #[test]
+    fn replacements_leave_the_original_networks() {
+        for keep_host in [false, true] {
+            let o = Options { ip_keep_host: keep_host, ..Default::default() };
+            for _ in 0..3000 {
+                let mut m = IpMap::default();
+                let mut seen: Vec<&str> = vec![];
+                for addr in ["192.168.1.10", "192.168.1.20", "192.168.2.5", "10.0.0.1"] {
+                    seen.push(prefix_of(addr).0);
+                    let new = m.map(addr, &o).unwrap();
+                    for net in &seen {
+                        assert!(!new.starts_with(&format!("{net}.")), "{addr} -> {new} (keep_host {keep_host})");
+                    }
+                    assert_eq!(m.original(&new).as_deref(), Some(addr));
+                }
+            }
+        }
     }
 }
