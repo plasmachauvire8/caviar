@@ -1,6 +1,6 @@
 # Manifeste winget
 
-Préparé, **pas soumis** ; 0.5.0 et 0.6.0 correspondent à des versions GitHub publiées. La soumission est une pull request vers
+Préparé, **pas soumis** ; 0.5.0, 0.6.0 et 0.7.0 correspondent à des versions GitHub publiées. La soumission est une pull request vers
 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), au même chemin `manifests/…`.
 
 Pour une nouvelle version : copier le dossier de la précédente, changer version, adresse,
