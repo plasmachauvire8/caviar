@@ -91,7 +91,7 @@ $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 
 ### Exchange history
 
-« History » panel, « AI exchanges » tab: what went through the gateway, the hooks and the shortcuts, in both directions. One click shows side by side the text received and its anonymized version (to the model), or the model's text and its restored version.
+« History » panel, « AI exchanges » tab: what went through the gateway, the hooks and the shortcuts, in both directions. One click shows side by side the text received and its anonymized version (to the model), or the model's text and its restored version; below the list, « Found by » tells, for each value, what spotted it: detection, keyword, IP address or AI analysis (model, category, confidence).
 
 - A tool resends the whole conversation on every turn: only new texts are recorded. Tool definitions are not.
 - What passes unchanged (gateway off, other project) is not listed.

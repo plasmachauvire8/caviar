@@ -1,5 +1,6 @@
 //! Journal des échanges : ce que la passerelle, les hooks et les raccourcis ont reçu, et ce
 //! qu'ils ont rendu, dans les deux sens. En mémoire seulement : il contient les vraies valeurs.
+use crate::engine::Row;
 use crate::model::now;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -10,12 +11,36 @@ use zeroize::Zeroize;
 const MAX: usize = 200;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 
-/// Un texte traité : avant, après, et le nombre de valeurs changées.
-#[derive(Clone, Debug, PartialEq)]
+/// Un texte traité : avant, après, le nombre de valeurs changées, et lesquelles.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Part {
     pub before: String,
     pub after: String,
     pub count: usize,
+    /// Valeurs changées ; `label` dit ce qui les a repérées.
+    pub rows: Vec<Row>,
+}
+
+impl Part {
+    /// Le même texte, vu dans l'autre sens.
+    pub fn reversed(self) -> Self {
+        let rows = self.rows.into_iter().map(|r| Row { before: r.after, after: r.before, ..r }).collect();
+        Self { before: self.after, after: self.before, count: self.count, rows }
+    }
+}
+
+/// Regroupe les lignes identiques, dans l'ordre d'arrivée.
+fn merge(rows: impl Iterator<Item = Row>) -> Vec<Row> {
+    let mut out: Vec<Row> = vec![];
+    let mut at: HashMap<(String, String, String), usize> = HashMap::new();
+    for r in rows {
+        let i = *at.entry((r.label.clone(), r.before.clone(), r.after.clone())).or_insert(out.len());
+        match out.get_mut(i) {
+            Some(known) => known.count += r.count,
+            None => out.push(r),
+        }
+    }
+    out
 }
 
 pub struct Exchange {
@@ -28,6 +53,7 @@ pub struct Exchange {
     pub before: String,
     pub after: String,
     pub count: usize,
+    pub rows: Vec<Row>,
 }
 
 impl Exchange {
@@ -38,7 +64,7 @@ impl Exchange {
     }
 
     fn size(&self) -> usize {
-        self.before.len() + self.after.len()
+        self.before.len() + self.after.len() + self.rows.iter().map(|r| r.before.len() + r.after.len()).sum::<usize>()
     }
 }
 
@@ -46,6 +72,10 @@ impl Drop for Exchange {
     fn drop(&mut self) {
         self.before.zeroize();
         self.after.zeroize();
+        for r in &mut self.rows {
+            r.before.zeroize();
+            r.after.zeroize();
+        }
     }
 }
 
@@ -129,9 +159,10 @@ impl Journal {
         let join = |f: fn(&Part) -> &str| parts.iter().map(f).collect::<Vec<_>>().join("\n\n");
         let (before, after) = (join(|p| &p.before), join(|p| &p.after));
         let count = parts.iter().map(|p| p.count).sum();
+        let rows = merge(parts.into_iter().flat_map(|p| p.rows));
         let mut state = self.state();
         state.next += 1;
-        let e = Exchange { id: state.next, at: now(), source: source.into(), to_model, before, after, count };
+        let e = Exchange { id: state.next, at: now(), source: source.into(), to_model, before, after, count, rows };
         state.list.push_back(Arc::new(e));
         let mut size: usize = state.list.iter().map(|e| e.size()).sum();
         while state.list.len() > MAX || size > MAX_BYTES && state.list.len() > 1 {
@@ -147,7 +178,7 @@ mod tests {
     use super::*;
 
     fn part(before: &str, after: &str) -> Part {
-        Part { before: before.into(), after: after.into(), count: usize::from(before != after) }
+        Part { before: before.into(), after: after.into(), count: usize::from(before != after), ..Default::default() }
     }
 
     #[test]
@@ -163,6 +194,16 @@ mod tests {
         let list = j.list();
         assert_eq!((list.len(), list[2].before.as_str()), (3, "oui"), "même texte, écrit une seconde fois");
         assert_eq!((list[0].before.as_str(), list[0].after.as_str(), list[0].count), ("marie\n\noui", "USER_01\n\noui", 1));
+    }
+
+    #[test]
+    fn identical_changes_are_grouped() {
+        let j = Journal::new(|| {});
+        let row = |label: &str| Row { kind: crate::engine::Kind::Keyword, label: label.into(), before: "a".into(), after: "b".into(), count: 1 };
+        let p = |rows| Part { rows, ..part("a", "b") };
+        j.add("x", true, vec![p(vec![row("m")]), p(vec![row("m"), row("n")])]);
+        let got: Vec<_> = j.list()[0].rows.iter().map(|r| (r.label.clone(), r.count)).collect();
+        assert_eq!(got, [("m".to_owned(), 2), ("n".to_owned(), 1)]);
     }
 
     #[test]

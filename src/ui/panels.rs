@@ -296,7 +296,10 @@ impl App {
         }
         let list = self.journal.list();
         let n = list.len();
-        let height = (ui.available_height() - 40.0).max(60.0);
+        // Sous la liste, le détail de l'échange ouvert.
+        let open = list.iter().find(|e| self.viewing == Some(e.id) && !e.rows.is_empty());
+        let details = open.map_or(0.0, |e| (e.rows.len() as f32 * 41.0 + 36.0).min(ui.available_height() * 0.45));
+        let height = (ui.available_height() - 40.0 - details).max(60.0);
         let (mut view, mut del) = (None, None);
         ScrollArea::vertical().id_salt("exchanges").auto_shrink(false).max_height(height).show_rows(ui, 56.0, n, |ui, range| {
             if n == 0 {
@@ -330,6 +333,26 @@ impl App {
                 }
             }
         });
+        if let Some(e) = open {
+            section(ui, t, tr("Repéré par"));
+            let height = (details - 36.0).max(41.0);
+            ScrollArea::vertical().id_salt("found_by").auto_shrink(false).max_height(height).show_rows(ui, 38.0, e.rows.len(), |ui, range| {
+                for x in &e.rows[range] {
+                    let (r, resp) = row(ui, t, false, 38.0);
+                    let line = |a: f32, b: f32| Rect::from_x_y_ranges(r.left() + 8.0..=r.right() - 8.0, r.top() + a..=r.top() + b);
+                    let color = match x.kind {
+                        Kind::Ip => t.ip.0,
+                        Kind::Keyword => t.keyword.0,
+                        Kind::Detection => t.detection.0,
+                    };
+                    let change = format!("{} → {}", x.before, x.after);
+                    let by = if x.count > 1 { format!("{} · × {}", x.label, x.count) } else { x.label.clone() };
+                    elide(ui, line(2.0, 19.0), &change, mono(11.5), t.text);
+                    elide(ui, line(19.0, 36.0), &by, FontId::proportional(11.5), color);
+                    resp.on_hover_text(format!("{change}\n{by}"));
+                }
+            });
+        }
         if n > 0 && ui.button(tr("Vider l'historique")).clicked() {
             self.journal.clear();
         }

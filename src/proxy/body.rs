@@ -1,7 +1,7 @@
 //! Anonymisation d'une requête et restauration d'une réponse, au format des API
 //! Anthropic et OpenAI. Règle : tout texte est traité, sauf ce qui est structurel.
 //! Un champ inconnu est donc anonymisé plutôt que transmis en clair.
-use crate::engine::{self, detectors::Detector, Keyword, Mapping, Options, Request};
+use crate::engine::{self, detectors::Detector, Keyword, Mapping, Options, Request, Row};
 use crate::lang::tr;
 use crate::proxy::journal::Part;
 use serde_json::Value;
@@ -40,8 +40,9 @@ impl Rules {
         walk(body, false, allow_binary, &mut |s| {
             let out = engine::anonymize(s, &req, map);
             n += out.spans.len();
+            let rows = engine::summary(s, &out);
             let before = std::mem::replace(s, out.text);
-            parts.push(Part { before, after: s.clone(), count: out.spans.len() });
+            parts.push(Part { before, after: s.clone(), count: out.spans.len(), rows });
         })?;
         if let Some(tools) = &mut tools {
             walk(tools, false, allow_binary, &mut |s| {
@@ -64,15 +65,16 @@ impl Rules {
 
     /// Restaure sur place et note le texte dans `parts`.
     fn restore_part(&self, s: &mut String, map: &Mapping, parts: &mut Vec<Part>) {
-        let out = engine::restore_exact(s, &self.request(), map);
-        let before = std::mem::replace(s, out.text);
-        parts.push(Part { before, after: s.clone(), count: out.spans.len() });
+        let (text, rows) = self.restore_text(s, map);
+        let before = std::mem::replace(s, text);
+        parts.push(Part { before, after: s.clone(), count: rows.iter().map(|r| r.count).sum(), rows });
     }
 
-    /// Texte restauré et nombre de valeurs rétablies.
-    pub fn restore_text(&self, text: &str, map: &Mapping) -> (String, usize) {
+    /// Texte restauré et valeurs rétablies.
+    pub fn restore_text(&self, text: &str, map: &Mapping) -> (String, Vec<Row>) {
         let out = engine::restore_exact(text, &self.request(), map);
-        (out.text, out.spans.len())
+        let rows = engine::summary(text, &out);
+        (out.text, rows)
     }
 
     /// Arguments d'un outil : du JSON écrit dans une chaîne, qu'il faut relire pour que les

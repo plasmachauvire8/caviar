@@ -74,7 +74,7 @@ impl Proxy {
             let mut value = Value::String(text.clone());
             let restored = self.restore(&mut value);
             if self.is_issued(text) {
-                parts.extend(restored.into_iter().map(|p| Part { before: p.after, after: p.before, count: p.count }));
+                parts.extend(restored.into_iter().map(Part::reversed));
                 out.push(text.clone());
                 continue;
             }

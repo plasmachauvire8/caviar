@@ -72,11 +72,12 @@ impl<'a> Restorer<'a> {
 
     /// Restaure un morceau et l'ajoute au texte noté pour ce bloc.
     fn restored(&mut self, index: u64, piece: &str) -> String {
-        let (text, count) = self.rules.restore_text(piece, self.map);
-        let part = self.texts.entry(index).or_insert_with(|| Part { before: String::new(), after: String::new(), count: 0 });
+        let (text, rows) = self.rules.restore_text(piece, self.map);
+        let part = self.texts.entry(index).or_default();
         part.before.push_str(piece);
         part.after.push_str(&text);
-        part.count += count;
+        part.count += rows.iter().map(|r| r.count).sum::<usize>();
+        part.rows.extend(rows);
         text
     }
 

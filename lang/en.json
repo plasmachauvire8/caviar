@@ -435,5 +435,15 @@
   "protégé": "protected",
   "raccourci {key} déjà pris par une autre application": "shortcut {key} already taken by another application",
   "rien à anonymiser dans ce champ": "nothing to anonymize in this field",
-  "réglage « hooks » inattendu dans le fichier du projet": "unexpected « hooks » setting in the project file"
+  "réglage « hooks » inattendu dans le fichier du projet": "unexpected « hooks » setting in the project file",
+  "personne": "person",
+  "organisation": "organization",
+  "lieu": "place",
+  "projet": "project",
+  "machine": "machine",
+  "compte": "account",
+  "IA GLiNER : {kind} ({score} %)": "AI GLiNER: {kind} ({score}%)",
+  "IA {model} : {kind}": "AI {model}: {kind}",
+  "IA : partie d'un nom connu": "AI: part of a known name",
+  "Repéré par": "Found by"
 }

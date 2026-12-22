@@ -280,7 +280,7 @@ fn reusing_a_history_item_adds_no_entry() {
 fn an_ai_exchange_opens_before_and_after() {
     use caviar::proxy::journal::Part;
     let mut b = Bench::new("exchanges");
-    let part = |x: &str, y: &str| vec![Part { before: x.into(), after: y.into(), count: 1 }];
+    let part = |x: &str, y: &str| vec![Part { before: x.into(), after: y.into(), count: 1, ..Default::default() }];
     b.app.journal().add("Read", true, part("user=marie", "user=USER_01"));
     b.app.journal().add("Bash", false, part("echo USER_01", "echo marie"));
     b.app.show_exchanges();

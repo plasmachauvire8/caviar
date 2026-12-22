@@ -1,6 +1,7 @@
 //! Captures de l'interface avec des données fictives : `cargo run --example captures -- <dossier> [langue]`
 use caviar::engine::Keyword;
 use caviar::model::{Store, Tone};
+use caviar::engine::{Kind, Row};
 use caviar::proxy::journal::Part;
 use caviar::ui::{App, Mode, Panel, Tool};
 use eframe::egui;
@@ -35,7 +36,9 @@ const STEPS: [Step; 11] = [
         (a.panel, a.tool) = (Some(Panel::Mapping), None);
     }),
     ("6b-echanges-ia", |a| {
-        let part = |x: &str, y: &str| vec![Part { before: x.into(), after: y.into(), count: 2 }];
+        let row = |kind, label: &str, x: &str, y: &str| Row { kind, label: label.into(), before: x.into(), after: y.into(), count: 1 };
+        let rows = vec![row(Kind::Keyword, "Mot-clé", "srv-prod", "HOST1"), row(Kind::Keyword, "IA GLiNER : compte (62 %)", "jdupont", "USER_01")];
+        let part = |x: &str, y: &str| vec![Part { before: x.into(), after: y.into(), count: 2, rows: rows.clone() }];
         a.journal().add("Message", true, part("Que dit le journal de srv-prod ?", "Que dit le journal de HOST1 ?"));
         a.journal().add("Bash", false, part("ssh USER_01@HOST1 tail app.log", "ssh jdupont@srv-prod tail app.log"));
         a.journal().add("Bash", true, part("srv-prod app: user=jdupont\nstatus=200", "HOST1 app: user=USER_01\nstatus=200"));

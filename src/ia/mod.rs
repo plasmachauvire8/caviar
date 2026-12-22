@@ -50,6 +50,18 @@ fn token(kind: usize) -> &'static str {
     }
 }
 
+/// Nom d'une catégorie, pour l'affichage.
+fn kind_name(kind: usize) -> &'static str {
+    match kind {
+        0 => tr("personne"),
+        1 => tr("organisation"),
+        2 => tr("lieu"),
+        3 => tr("projet"),
+        4 => tr("machine"),
+        _ => tr("compte"),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub value: String,
@@ -57,6 +69,17 @@ pub struct Found {
     pub(crate) kind: usize,
     /// Confiance du modèle, de 0 à 1 (1 quand le moteur n'en donne pas).
     pub score: f32,
+}
+
+impl Found {
+    /// Ce qui a repéré la valeur : modèle, catégorie et, si le modèle la donne, confiance.
+    pub(crate) fn origin(&self, s: &AiSettings) -> String {
+        let kind = kind_name(self.kind);
+        match s.engine {
+            AiEngine::Gliner => trf!("IA GLiNER : {kind} ({score} %)", kind = kind, score = (self.score * 100.0).round()),
+            _ => trf!("IA {model} : {kind}", model = s.model.trim(), kind = kind),
+        }
+    }
 }
 
 /// Format du serveur de modèles.

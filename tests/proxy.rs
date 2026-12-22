@@ -448,6 +448,46 @@ fn the_journal_shows_both_directions_once() {
     assert!(!got[2].2.contains("acme"), "{}", got[2].2);
 }
 
+/// Chaque valeur changée porte ce qui l'a repérée, à l'aller comme au retour.
+#[test]
+fn the_journal_tells_what_found_each_value() {
+    let (model, port) = server();
+    std::thread::spawn(move || {
+        for r in model.incoming_requests() {
+            let lists = json!({ "personnes": ["Sophie Lambert"], "projets": ["projet"] });
+            let answer = json!({ "choices": [{ "finish_reason": "stop", "message": { "content": lists.to_string() } }] });
+            let _ = r.respond(tiny_http::Response::from_string(answer.to_string()));
+        }
+    });
+    let (_url, _seen, proxy) = setup("application/json", echo);
+    let mut config = Config::new(proxy.config().rules.clone(), false);
+    config.ai = Some(caviar::model::AiSettings {
+        analysis: true,
+        engine: caviar::model::AiEngine::OpenAi,
+        url: format!("http://127.0.0.1:{port}"),
+        model: "m".into(),
+        ..Default::default()
+    });
+    proxy.set_config(config);
+    let text = "Lis les fichiers du projet acme pour Sophie Lambert, jean@exemple.fr. Lambert attend.";
+    let masked = proxy.hook_answer(&json!({ "hook_event_name": "PostToolUse", "tool_name": "Read", "tool_response": text }));
+    let masked = masked["hookSpecificOutput"]["updatedToolOutput"].as_str().unwrap().to_owned();
+    assert!(masked.starts_with("Lis les fichiers du projet Client Un"), "{masked}");
+    proxy.hook_answer(&json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": masked } }));
+    let list = proxy.journal.as_ref().unwrap().list();
+    let by = |i: usize, real: &str| {
+        let row = list[i].rows.iter().find(|r| if i == 0 { r.before == real } else { r.after == real });
+        row.unwrap_or_else(|| panic!("{real} : {:?}", list[i].rows)).label.clone()
+    };
+    for i in [0, 1] {
+        assert_eq!(by(i, "acme"), "Mot-clé");
+        assert_eq!(by(i, "Sophie Lambert"), "IA m : personne");
+        assert_eq!(by(i, "Lambert"), "IA : partie d'un nom connu");
+    }
+    assert_eq!(by(0, "jean@exemple.fr"), by(1, "jean@exemple.fr"));
+    assert_ne!(by(1, "jean@exemple.fr"), "Détection");
+}
+
 #[test]
 fn hooks_are_in_the_journal() {
     let (_url, _seen, proxy) = setup("application/json", echo);

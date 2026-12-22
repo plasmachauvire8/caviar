@@ -91,7 +91,7 @@ $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 
 ### Historique des échanges
 
-Panneau « Historique », onglet « Échanges IA » : ce qui a transité par la passerelle, les hooks et les raccourcis, dans les deux sens. Un clic montre côte à côte le texte reçu et sa version anonymisée (vers le modèle), ou le texte du modèle et sa version restaurée.
+Panneau « Historique », onglet « Échanges IA » : ce qui a transité par la passerelle, les hooks et les raccourcis, dans les deux sens. Un clic montre côte à côte le texte reçu et sa version anonymisée (vers le modèle), ou le texte du modèle et sa version restaurée ; sous la liste, « Repéré par » donne pour chaque valeur ce qui l'a repérée : détection, mot-clé, adresse IP ou analyse IA (modèle, catégorie, confiance).
 
 - Un outil renvoie toute la conversation à chaque tour : seuls les textes nouveaux sont notés. Les définitions d'outils ne le sont pas.
 - Ce qui passe tel quel (passerelle éteinte, autre projet) n'y figure pas.

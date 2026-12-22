@@ -9,14 +9,14 @@ mod stream;
 
 use body::Rules;
 use journal::{Journal, Part};
-use crate::engine::{Keyword, Mapping};
+use crate::engine::{Keyword, Kind, Mapping};
 use crate::gateway::Control;
 use crate::lang::tr;
 use crate::model::AiSettings;
 use crate::{trf, vault};
 use serde_json::{json, Value};
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -90,6 +90,9 @@ pub struct Proxy {
     /// Remplace le fournisseur déduit de la requête (autre service, modèle local…).
     pub upstream: Option<String>,
     ai: Mutex<AiState>,
+    /// Ce qui a repéré la valeur de chaque remplaçant, pour l'historique : le moteur ne voit
+    /// que des mots-clés dans les noms de l'IA, et que des jetons au retour.
+    origins: Mutex<HashMap<String, String>>,
     /// Empreintes des textes rendus anonymisés à l'utilisateur, à recoller : voir `issue`.
     issued: Mutex<HashSet<u64>>,
     /// Modèle d'IA, chargé une fois et partagé avec l'interface.
@@ -117,6 +120,7 @@ impl Proxy {
             mapping_file: None,
             upstream,
             ai: Mutex::default(),
+            origins: Mutex::default(),
             issued: Mutex::default(),
             models: Arc::default(),
             log: Box::new(|error, line| eprintln!("{}{line}", if error { "caviar : " } else { "" })),
@@ -358,7 +362,8 @@ impl Proxy {
             }
         };
         let mut map = self.mapping.lock().unwrap_or_else(PoisonError::into_inner);
-        let (n, parts) = rules.anonymize(body, &mut map, allow_binary).map_err(|e| (400, e))?;
+        let (n, mut parts) = rules.anonymize(body, &mut map, allow_binary).map_err(|e| (400, e))?;
+        self.attribute(&mut parts, true);
         if let Some(p) = &self.mapping_file {
             vault::save_mapping(p, &map).map_err(|e| (500, e))?;
         }
@@ -369,6 +374,19 @@ impl Proxy {
         }
         (self.log)(false, line);
         Ok((Arc::new(rules.into_owned()), parts))
+    }
+
+    /// Précise, sur chaque valeur changée, ce qui l'a repérée.
+    fn attribute(&self, parts: &mut [Part], to_model: bool) {
+        let mut origins = self.origins.lock().unwrap_or_else(PoisonError::into_inner);
+        for r in parts.iter_mut().flat_map(|p| &mut p.rows) {
+            // À l'aller, le moteur sait quel motif a servi : le retenir pour le retour.
+            if to_model && r.kind != Kind::Keyword {
+                origins.insert(r.after.clone(), r.label.clone());
+            } else if let Some(o) = origins.get(if to_model { &r.after } else { &r.before }) {
+                r.label.clone_from(o);
+            }
+        }
     }
 
     /// Règles du moment pour restaurer : celles de Caviar et les noms trouvés par l'IA.
@@ -402,7 +420,9 @@ impl Proxy {
     pub fn restore(&self, value: &mut Value) -> Vec<Part> {
         let rules = self.current_rules(&self.config());
         let map = self.mapping.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        rules.restore(value, &map)
+        let mut parts = rules.restore(value, &map);
+        self.attribute(&mut parts, false);
+        parts
     }
 
     pub fn protect_text(&self, text: &str, label: &str) -> Result<String, String> {
@@ -447,6 +467,13 @@ impl Proxy {
             let mut all: Vec<Keyword> = config.rules.keywords.iter().chain(keywords.iter()).cloned().collect();
             let before = all.len();
             added += crate::ia::add_keywords(&found, &text, &mut all);
+            let mut origins = self.origins.lock().unwrap_or_else(PoisonError::into_inner);
+            for k in &all[before..] {
+                // Absent des noms rendus par le modèle : tiré d'un nom complet (« Lambert »).
+                let by = found.iter().find(|f| f.value == k.find).map(|f| f.origin(settings));
+                origins.insert(k.replace.clone(), by.unwrap_or_else(|| tr("IA : partie d'un nom connu").into()));
+            }
+            drop(origins);
             keywords.extend(all.drain(before..).filter(|k| !config.rules.exclusions.contains(&low(&k.find))));
             seen.insert(h);
         }
@@ -465,8 +492,9 @@ impl Proxy {
             .filter(|(n, _)| !HOP.contains(&n.as_str()))
             .filter_map(|(n, v)| Some((n.as_str().to_owned(), v.to_str().ok()?.to_owned())))
             .collect();
-        let note = |parts| {
+        let note = |mut parts: Vec<Part>| {
             if let (Some(j), Some(source)) = (&self.journal, source) {
+                self.attribute(&mut parts, false);
                 j.response(source, parts);
             }
         };

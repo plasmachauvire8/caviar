@@ -408,6 +408,7 @@ pub fn strip_note(text: &str) -> &str {
 }
 
 /// Remplacements identiques regroupés.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub kind: Kind,
     pub label: String,
