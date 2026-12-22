@@ -99,7 +99,7 @@ Par défaut, il utilise [GLiNER](https://huggingface.co/urchade/gliner_multi-v2.
 
 Sur un processeur à 4 cœurs : environ 2 s pour un court texte, chargement compris, et 20 s pour un journal de 100 Ko. Une ligne qui ne diffère d'une autre que par des nombres (heure, PID, port, adresse IP) n'est lue qu'une fois.
 
-- `--threads <n>` limite les cœurs utilisés ; `--threshold <n>` règle la confiance minimale (0,4) ; `-v` affiche chaque valeur et sa confiance.
+- `--threads <n>` limite les cœurs utilisés ; `--threshold <n>` règle la confiance minimale (0,25) ; `-v` affiche chaque valeur et sa confiance.
 - `--ollama [modèle]` passe plutôt par un modèle de conversation servi par [Ollama](https://ollama.com) : plus lent, utile avec une carte graphique. Seule une adresse `127.0.0.1` est acceptée, et les modèles distants d'Ollama sont refusés.
 - Les comptes système (`root`…) sont écartés.
 - Le fichier de listes contient les valeurs en clair : à supprimer après usage.

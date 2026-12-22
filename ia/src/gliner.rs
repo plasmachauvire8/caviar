@@ -16,11 +16,14 @@ use tokenizers::Tokenizer;
 const LABELS: [&str; 6] = ["personne", "organisation", "lieu", "projet", "nom de machine", "nom d'utilisateur"];
 /// Longueur maximale d'une entité, en mots (configuration du modèle).
 const MAX_WIDTH: usize = 12;
-/// Mots par passage (384 au plus pour le modèle). Court, il voit mieux les noms isolés
-/// d'un journal et va plus vite : à 64 mots, 27 noms sur 28 d'un journal d'essai, contre
-/// 22 à 256 mots, pour le même temps.
-const WORDS: usize = 64;
-pub const DEFAULT_THRESHOLD: f32 = 0.4;
+/// Mots par passage (384 au plus pour le modèle). Les deux réglages vont ensemble, mesurés
+/// sur trois textes inventés (compte rendu court, journal de 100 Ko, texte mêlant anglais,
+/// journal et français) : à 128 mots et 0,25, 9 noms sur 9, 27 sur 28 et 11 sur 12, sans
+/// faux positif. À 64 mots, un passage trop court perd son contexte (« Apache » signalé,
+/// « zeus » oublié) ; à 256, les noms de machines d'un journal passent sous le seuil.
+const WORDS: usize = 128;
+/// Confiance minimale.
+pub const DEFAULT_THRESHOLD: f32 = 0.25;
 
 /// Nombres isolés : heures, PID, ports, morceaux d'adresse IP.
 static NUMBER: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\b\d+\b").unwrap());

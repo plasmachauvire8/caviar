@@ -99,7 +99,7 @@ By default it uses [GLiNER](https://huggingface.co/urchade/gliner_multi-v2.1) (m
 
 On a 4-core processor: about 2 s for a short text, loading included, and 20 s for a 100 KB log. A line that differs from another only by numbers (time, PID, port, IP address) is read once.
 
-- `--threads <n>` limits the cores used; `--threshold <n>` sets the minimum confidence (0.4); `-v` shows each value and its confidence.
+- `--threads <n>` limits the cores used; `--threshold <n>` sets the minimum confidence (0.25); `-v` shows each value and its confidence.
 - `--ollama [model]` goes through a chat model served by [Ollama](https://ollama.com) instead: slower, useful with a graphics card. Only a `127.0.0.1` address is accepted, and Ollama's remote models are refused.
 - System accounts (`root`…) are left out.
 - The lists file contains the values in clear: delete it after use.

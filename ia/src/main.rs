@@ -22,7 +22,7 @@ Par défaut, le modèle GLiNER tourne sur le processeur, sans carte graphique ni
       --gliner <dossier>  dossier du modèle GLiNER (model.onnx, tokenizer.json,
                           onnxruntime.dll) ; par défaut « gliner » à côté du programme, sinon
                           %LOCALAPPDATA%\Caviar\gliner
-      --threshold <n>     confiance minimale, de 0 à 1 (0.4 par défaut)
+      --threshold <n>     confiance minimale, de 0 à 1 (0.25 par défaut)
       --threads <n>       cœurs du processeur utilisés (tous par défaut)
       --ollama [modèle]   passer plutôt par Ollama (qwen2.5:7b-instruct par défaut),
                           plus lent, utile avec une carte graphique
