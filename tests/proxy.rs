@@ -295,3 +295,34 @@ fn names_found_by_the_ai_are_replaced_and_restored() {
     }
     assert_eq!(CALLS.load(Ordering::SeqCst), 1);
 }
+
+/// Liste de projets : un autre dossier passe tel quel ; le projet listé, ses sous-dossiers
+/// et les requêtes sans dossier annoncé sont anonymisés.
+#[test]
+fn only_listed_projects_are_anonymized() {
+    use caviar::proxy::in_projects;
+    let req = |system: &str| json!({ "system": system, "messages": [{ "role": "user", "content": "acme" }] }).to_string().into_bytes();
+    let projects = ["C:\\Projets\\CaviarTEST".to_owned()];
+    let env = |dir: &str| format!("# Environment\n - Primary working directory: {dir}\n - Platform: win32");
+    assert!(in_projects(&req(&env("C:\\Projets\\CaviarTEST")), &projects));
+    assert!(in_projects(&req(&env("c:/projets/caviartest/src")), &projects), "sous-dossier, autre écriture");
+    assert!(!in_projects(&req(&env("C:\\Projets\\Autre")), &projects));
+    assert!(!in_projects(&req(&env("C:\\Projets\\CaviarTEST2")), &projects), "préfixe de nom seulement");
+    assert!(in_projects(&req("Génère un titre de session"), &projects), "aucun dossier annoncé : prudence");
+    assert!(in_projects(&req("<environment_context><cwd>C:\\Projets\\CaviarTEST</cwd></environment_context>"), &projects), "Codex");
+    assert!(in_projects(&req(&(env("C:\\Projets\\Autre") + "\nVoir C:\\Projets\\CaviarTEST\\notes.txt")), &projects), "projet cité");
+    assert!(in_projects(&req(&env("C:\\Projets\\Autre")), &[]), "liste vide : tout");
+
+    let (url, seen, proxy) = setup("application/json", echo);
+    let mut config = Config::new(proxy.config().rules.clone(), false);
+    config.projects = projects.to_vec();
+    proxy.set_config(config);
+    let mut other = conversation();
+    other["system"] = env("C:\\Projets\\Autre").into();
+    assert_eq!(post(&format!("{url}/v1/messages"), &other).0, 200);
+    assert!(seen.recv().unwrap().body.contains("jean@acme.fr"), "autre projet : tel quel");
+    let mut ours = conversation();
+    ours["system"] = env("C:\\Projets\\CaviarTEST").into();
+    assert_eq!(post(&format!("{url}/v1/messages"), &ours).0, 200);
+    assert!(!seen.recv().unwrap().body.contains("acme"), "projet listé : anonymisé");
+}

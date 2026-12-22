@@ -391,5 +391,10 @@
   "icône de notification impossible : {e}": "cannot create the notification icon: {e}",
   "Démarrage": "Startup",
   "Démarrer avec Windows (en arrière-plan)": "Start with Windows (in the background)",
-  "Ce réglage vaut pour Claude Code en ligne de commande (claude) et dans VS Code. L'application de bureau Claude l'ignore : elle ne passe par une passerelle que via Aide, Dépannage, Mode développeur, puis Developer, Configure Third-Party Inference, avec une clé d'API (pas la connexion claude.ai), et coupe alors Remote Control.": "This setting applies to Claude Code on the command line (claude) and in VS Code. The Claude desktop app ignores it: it only uses a gateway through Help, Troubleshooting, Developer Mode, then Developer, Configure Third-Party Inference, with an API key (not the claude.ai sign-in), and Remote Control is then off."
+  "Ce réglage vaut pour Claude Code en ligne de commande (claude) et dans VS Code. L'application de bureau Claude l'ignore : elle ne passe par une passerelle que via Aide, Dépannage, Mode développeur, puis Developer, Configure Third-Party Inference, avec une clé d'API (pas la connexion claude.ai), et coupe alors Remote Control.": "This setting applies to Claude Code on the command line (claude) and in VS Code. The Claude desktop app ignores it: it only uses a gateway through Help, Troubleshooting, Developer Mode, then Developer, Configure Third-Party Inference, with an API key (not the claude.ai sign-in), and Remote Control is then off.",
+  "Projets à anonymiser": "Projects to anonymize",
+  "Ajouter un dossier…": "Add a folder…",
+  "Un dossier par ligne ; vide : tous les projets": "One folder per line; empty: all projects",
+  "Les requêtes d'un autre dossier passent telles quelles ; celles qui n'annoncent aucun dossier restent anonymisées.": "Requests from another folder pass as they are; those that state no folder stay anonymized.",
+  "autre projet, transmis tel quel": "another project, passed as is"
 }

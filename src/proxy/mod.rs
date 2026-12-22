@@ -47,13 +47,15 @@ pub struct Config {
     pub allow_binary: bool,
     /// Analyse de chaque requête par un modèle, en plus des règles.
     pub ai: Option<AiSettings>,
+    /// Dossiers de projet à anonymiser ; vide : tous. Voir `in_projects`.
+    pub projects: Vec<String>,
     /// Faux : Caviar n'a pas encore donné ses listes (coffre fermé) ; tout est refusé.
     pub ready: bool,
 }
 
 impl Config {
     pub fn new(rules: Rules, allow_binary: bool) -> Self {
-        Self { rules, anonymize: true, allow_binary, ai: None, ready: true }
+        Self { rules, anonymize: true, allow_binary, ai: None, projects: vec![], ready: true }
     }
 
     /// Réglages reçus de Caviar.
@@ -64,7 +66,7 @@ impl Config {
             exclusions: c.exclusions.iter().map(|e| e.to_lowercase()).collect(),
             options: crate::engine::Options { note: false, ..c.options },
         };
-        Self { rules, anonymize: c.anonymize, allow_binary: c.allow_binary, ai: c.ai, ready: c.ready }
+        Self { rules, anonymize: c.anonymize, allow_binary: c.allow_binary, ai: c.ai, projects: c.projects, ready: c.ready }
     }
 }
 
@@ -126,6 +128,55 @@ pub fn check_upstream(url: &str) -> Result<String, String> {
         return Ok(url.to_owned());
     }
     Err(tr("fournisseur en HTTPS exigé (HTTP admis seulement vers cette machine)").into())
+}
+
+/// Ramène un chemin à une forme comparable : minuscules, « \\ », sans séparateur final.
+fn normalize(path: &str) -> String {
+    path.trim().trim_matches(['"', '\'', '`']).replace('/', "\\").trim_end_matches('\\').to_lowercase()
+}
+
+/// Dossiers de travail annoncés dans la requête : « Primary working directory: … » de
+/// Claude Code, « <cwd>…</cwd> » de Codex.
+fn working_dirs(body: &Value) -> Vec<String> {
+    static MARKERS: std::sync::OnceLock<[regex::Regex; 2]> = std::sync::OnceLock::new();
+    let [line, cwd] = MARKERS.get_or_init(|| {
+        [
+            regex::Regex::new(r"(?im)^[\s>*-]*(?:primary\s+)?working directory:\s*(.+?)\s*$").expect("motif valide"),
+            regex::Regex::new(r"(?is)<cwd>\s*(.+?)\s*</cwd>").expect("motif valide"),
+        ]
+    });
+    let mut out = vec![];
+    for text in body::texts(body) {
+        for rx in [line, cwd] {
+            out.extend(rx.captures_iter(&text).map(|c| normalize(&c[1])));
+        }
+    }
+    out
+}
+
+/// Faut-il anonymiser cette requête ? Oui sans liste de projets. Sinon, par prudence, oui
+/// aussi quand la requête n'annonce aucun dossier de travail (titre de session, requêtes
+/// annexes) ou quand le chemin d'un projet de la liste y figure ; non seulement quand elle
+/// vient d'un dossier hors de la liste.
+pub fn in_projects(raw: &[u8], projects: &[String]) -> bool {
+    if projects.is_empty() {
+        return true;
+    }
+    let Ok(body) = serde_json::from_slice::<Value>(raw) else { return true };
+    let projects: Vec<String> = projects.iter().map(|p| normalize(p)).filter(|p| !p.is_empty()).collect();
+    let under = |dir: &str| projects.iter().any(|p| dir == p || dir.starts_with(&format!("{p}\\")));
+    let dirs = working_dirs(&body);
+    if dirs.is_empty() || dirs.iter().any(|d| under(d)) {
+        return true;
+    }
+    // Un projet de la liste cité ailleurs dans la requête : anonymiser aussi.
+    let text = body::texts(&body).join("\n").replace('/', "\\").to_lowercase();
+    projects.iter().any(|p| {
+        text.match_indices(p.as_str()).any(|(i, _)| {
+            let next = text[i + p.len()..].chars().next();
+            !next.is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        })
+    })
 }
 
 fn header<'a>(r: &'a Request, name: &'static str) -> Option<&'a str> {
@@ -195,6 +246,10 @@ impl Proxy {
         // Passerelle coupée : rien n'est lu ni modifié, à l'aller comme au retour.
         let rules = match config.anonymize {
             false => None,
+            true if method == Method::Post && !in_projects(&raw, &config.projects) => {
+                (self.log)(false, format!("{path} : {}", tr("autre projet, transmis tel quel")));
+                None
+            }
             true if method == Method::Post => match self.anonymize(&config, &raw, path) {
                 Ok((b, rules)) => {
                     raw = b;

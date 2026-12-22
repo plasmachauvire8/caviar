@@ -682,6 +682,7 @@ impl App {
             options: crate::engine::Options { strict: s.gateway.strict || w.options.strict, ..w.options.clone() },
             exclusions: s.exclusions.clone(),
             ai: s.ai.analysis.then(|| s.ai.clone()),
+            projects: s.gateway.projects.iter().map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()).collect(),
         }
     }
 

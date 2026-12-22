@@ -23,6 +23,8 @@ pub struct Control {
     pub exclusions: Vec<String>,
     /// Analyse de chaque requête par un modèle, en plus des listes.
     pub ai: Option<AiSettings>,
+    /// Dossiers de projet à anonymiser ; vide : tous.
+    pub projects: Vec<String>,
 }
 
 pub struct Gateway {
