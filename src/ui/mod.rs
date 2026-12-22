@@ -19,7 +19,7 @@ use editor::{Editor, EditorOut, Look, Mark, MenuAction, Paint};
 use eframe::egui::{self, vec2, Context, CornerRadius, Frame, Id, Key, Margin, Modifiers, Rect, RichText, Stroke, Ui, UiBuilder, Vec2};
 use modals::Modal;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 use theme::Theme;
@@ -86,6 +86,8 @@ impl Side {
 enum Done {
     Text { generation: u64, src: String, forward: bool, out: Output, mapping: Mapping, rows: Vec<Row>, suspects: Vec<Suspect> },
     Diff { generation: u64, diff: Diff },
+    /// Mots-clés proposés par caviar-ia.
+    Ai(Result<Vec<Keyword>, String>),
 }
 
 /// Suivi d'un calcul : au plus un à la fois, toujours suivi d'un nouveau si l'entrée a changé.
@@ -100,6 +102,15 @@ impl Job {
         self.stale = true;
         self.generation += 1;
     }
+}
+
+/// Analyse complémentaire par caviar-ia, s'il est à côté du programme.
+#[derive(Default)]
+struct Ai {
+    program: Option<PathBuf>,
+    running: bool,
+    /// Valeurs proposées encore en clair dans le texte anonymisé, à relire.
+    proposals: Vec<Keyword>,
 }
 
 struct Toast {
@@ -124,6 +135,7 @@ pub struct App {
     linked: Option<usize>,
     rows: Vec<Row>,
     suspects: Vec<Suspect>,
+    ai: Ai,
     counts: [usize; 3],
     job: Job,
     /// Lancer le calcul même hors mise à jour en direct, puis copier le résultat.
@@ -163,6 +175,7 @@ impl App {
             linked: None,
             rows: vec![],
             suspects: vec![],
+            ai: Ai { program: crate::ai::program(), ..Default::default() },
             counts: [0; 3],
             job: Job::default(),
             run_now: None,
@@ -470,7 +483,53 @@ impl App {
 
     pub fn is_idle(&self) -> bool {
         let quiet = |j: &Job| !j.stale && !j.running;
-        quiet(&self.job) && (self.mode != Mode::Compare || quiet(&self.compare.job))
+        quiet(&self.job) && (self.mode != Mode::Compare || quiet(&self.compare.job)) && !self.ai.running
+    }
+
+    /// Programme d'analyse par IA ; par défaut caviar-ia.exe à côté de Caviar.
+    pub fn set_ai_program(&mut self, program: Option<PathBuf>) {
+        self.ai.program = program;
+    }
+    pub fn ai_proposals(&self) -> Vec<(&str, &str)> {
+        self.ai.proposals.iter().map(|k| (k.find.as_str(), k.replace.as_str())).collect()
+    }
+
+    /// Analyse le texte d'origine par caviar-ia, dans un fil séparé (quelques secondes).
+    pub fn start_ai(&mut self, ctx: &Context) {
+        let w = &self.workspaces[self.active];
+        let Some(program) = self.ai.program.clone() else { return };
+        if self.ai.running || !w.from_left || w.left.trim().is_empty() {
+            return;
+        }
+        self.ai.running = true;
+        self.tool = Some(Tool::Review);
+        let (text, lang, tx, ctx) = (w.left.clone(), self.settings.language.clone(), self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Done::Ai(crate::ai::run(&program, &text, &lang)));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Ne garder que les propositions encore en clair dans le texte anonymisé et ni mots-clés,
+    /// ni exclusions.
+    fn filter_proposals(&mut self) {
+        let w = &self.workspaces[self.active];
+        if !w.from_left {
+            self.ai.proposals.clear();
+            return;
+        }
+        let out = w.right.to_lowercase();
+        let excluded = |v: &str| self.settings.exclusions.iter().any(|e| e.eq_ignore_ascii_case(v));
+        let known = |v: &str| w.keywords.iter().any(|k| k.find.eq_ignore_ascii_case(v));
+        self.ai.proposals.retain(|p| out.contains(&p.find.to_lowercase()) && !known(&p.find) && !excluded(&p.find));
+    }
+
+    /// Ajoute une proposition aux mots-clés, avec un remplaçant libre.
+    pub fn accept_proposal(&mut self, i: usize) {
+        let p = self.ai.proposals.remove(i);
+        let w = &self.workspaces[self.active];
+        let replace = crate::ai::free_replacement(&p.replace, &w.keywords, |t| w.left.contains(t) || w.right.contains(t));
+        self.add_keyword(p.find, replace);
     }
 
     fn start_jobs(&mut self, ctx: &Context) {
@@ -539,6 +598,19 @@ impl App {
                     self.compare.set(diff);
                 }
             }
+            Done::Ai(result) => {
+                self.ai.running = false;
+                match result {
+                    Ok(found) => {
+                        self.ai.proposals = found;
+                        self.filter_proposals();
+                        let n = self.ai.proposals.len();
+                        let text = if n == 0 { tr("Analyse par IA : aucun nom de plus").to_owned() } else { trf!("Analyse par IA : {n} à vérifier", n = n) };
+                        self.notify(text, false);
+                    }
+                    Err(e) => self.notify(e, true),
+                }
+            }
             Done::Text { generation, src, forward, out, mapping, rows, suspects } => {
                 self.job.running = false;
                 if generation != self.job.generation {
@@ -562,6 +634,7 @@ impl App {
                 let target = if forward { &mut w.right } else { &mut w.left };
                 *target = out.text;
                 let remember = w.remember.mapping;
+                self.filter_proposals();
                 if remember {
                     self.touch_save();
                 }
@@ -588,6 +661,7 @@ impl App {
         self.active = i;
         self.editors = Default::default();
         (self.rows, self.suspects, self.counts, self.linked) = (vec![], vec![], [0; 3], None);
+        self.ai.proposals.clear();
         self.panels = Default::default();
         self.changed();
     }
@@ -801,7 +875,7 @@ impl App {
                             _ => self.open_settings(),
                         }
                     }
-                    if self.job.running || self.compare.job.running {
+                    if self.job.running || self.compare.job.running || self.ai.running {
                         ui.add(egui::Spinner::new().size(13.0).color(t.muted));
                     }
                     if let Some(m) = &self.toast {
@@ -832,11 +906,18 @@ impl App {
                 (self.tool, self.filter) = if selected { (None, None) } else { (Some(Tool::Replacements), Some(kind)) };
             }
         }
-        if !self.suspects.is_empty() {
-            let text = trf!("{n} à vérifier", n = self.suspects.len());
+        let review = self.suspects.len() + self.ai.proposals.len();
+        if review > 0 {
+            let text = trf!("{n} à vérifier", n = review);
             let r = link(ui, t, &text, t.warn).on_hover_text(tr("Restés en clair, mais ressemblent à des noms"));
             if r.clicked() {
                 self.tool = if self.tool == Some(Tool::Review) { None } else { Some(Tool::Review) };
+            }
+        }
+        if self.ai_ready() {
+            let r = link(ui, t, tr("Analyse par IA"), t.text).on_hover_text(tr("Chercher d'autres noms avec le modèle local (caviar-ia)"));
+            if r.clicked() {
+                self.start_ai(ui.ctx());
             }
         }
     }
@@ -938,6 +1019,12 @@ impl App {
         }
         self.notify(trf!("« {v} » ne sera plus remplacé", v = v), false);
         self.changed();
+    }
+
+    /// caviar-ia présent, texte d'origine à analyser, pas d'analyse en cours.
+    fn ai_ready(&self) -> bool {
+        let w = &self.workspaces[self.active];
+        self.ai.program.is_some() && !self.ai.running && w.from_left && !w.left.trim().is_empty()
     }
 
     fn add_keyword(&mut self, find: String, replace: String) {

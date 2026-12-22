@@ -318,5 +318,18 @@
   "{name} absent : modèle GLiNER introuvable": "{name} missing: GLiNER model not found",
   "modèle GLiNER illisible : {e}": "GLiNER model unreadable: {e}",
   "ONNX Runtime illisible : {e}": "ONNX Runtime unreadable: {e}",
-  "analyse GLiNER impossible : {e}": "GLiNER analysis failed: {e}"
+  "analyse GLiNER impossible : {e}": "GLiNER analysis failed: {e}",
+  "Ajouter aux mots-clés": "Add to keywords",
+  "Ajouter toutes les propositions de l'IA aux mots-clés": "Add all AI suggestions to keywords",
+  "Analyse par IA": "AI analysis",
+  "Analyse par IA : aucun nom de plus": "AI analysis: no further names",
+  "Analyse par IA : {n} à vérifier": "AI analysis: {n} to review",
+  "Analyse par IA en cours…": "AI analysis running…",
+  "Chercher d'autres noms avec le modèle local (caviar-ia)": "Look for other names with the local model (caviar-ia)",
+  "NOM_": "NAME_",
+  "Retirer de la liste": "Remove from the list",
+  "Tout ajouter ({n})": "Add all ({n})",
+  "analyse par IA impossible : {e}": "AI analysis failed: {e}",
+  "proposé par l'IA : {kind}": "suggested by AI: {kind}",
+  "Écarter": "Dismiss"
 }

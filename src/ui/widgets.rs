@@ -24,6 +24,7 @@ pub mod icon {
     pub const SWAP: &str = "\u{E8AB}";
     pub const COMPARE: &str = "\u{E89A}";
     pub const WARN: &str = "\u{E7BA}";
+pub const IDEA: &str = "\u{E82F}";
 }
 
 pub fn icon_button(ui: &mut Ui, t: &Theme, glyph: &str, tip: &str, on: bool) -> Response {

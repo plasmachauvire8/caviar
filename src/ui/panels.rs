@@ -323,13 +323,30 @@ impl App {
         let p = egui::TopBottomPanel::bottom("tool").frame(frame).resizable(true).default_height(210.0).height_range(110.0..=520.0);
         p.show_separator_line(false).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                let review = trf!("À vérifier ({n})", n = self.suspects.len());
+                let review = trf!("À vérifier ({n})", n = self.suspects.len() + self.ai.proposals.len());
                 if segmented(ui, t, &mut tool, &[(Tool::Replacements, tr("Remplacements")), (Tool::Review, &review)]) {
                     self.tool = Some(tool);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if small_icon(ui, t, icon::CLOSE, tr("Fermer le volet")).clicked() {
                         self.tool = None;
+                    }
+                    if tool == Tool::Review {
+                        if self.ai.running {
+                            ui.add(egui::Spinner::new().size(13.0).color(t.muted));
+                            ui.label(RichText::new(tr("Analyse par IA en cours…")).size(12.0).color(t.muted));
+                        } else if self.ai_ready() {
+                            let tip = tr("Chercher d'autres noms avec le modèle local (caviar-ia)");
+                            if ui.small_button(tr("Analyse par IA")).on_hover_text(tip).clicked() {
+                                self.start_ai(ui.ctx());
+                            }
+                        }
+                        let n = self.ai.proposals.len();
+                        if n > 1 && ui.small_button(trf!("Tout ajouter ({n})", n = n)).on_hover_text(tr("Ajouter toutes les propositions de l'IA aux mots-clés")).clicked() {
+                            while !self.ai.proposals.is_empty() {
+                                self.accept_proposal(0);
+                            }
+                        }
                     }
                 });
             });
@@ -363,12 +380,34 @@ impl App {
     }
 
     fn review(&mut self, ui: &mut Ui, t: &Theme) {
-        if self.suspects.is_empty() {
-            empty(ui, t, tr("Rien de suspect : aucun élément resté en clair ne ressemble à un nom."));
+        let np = self.ai.proposals.len();
+        if self.suspects.is_empty() && np == 0 {
+            let text = if self.ai.running { tr("Analyse par IA en cours…") } else { tr("Rien de suspect : aucun élément resté en clair ne ressemble à un nom.") };
+            empty(ui, t, text);
         }
         let (mut keyword, mut exclude, mut goto) = (None, None, None);
-        ScrollArea::vertical().id_salt("review").auto_shrink(false).show_rows(ui, 28.0, self.suspects.len(), |ui, range| {
-            for s in &self.suspects[range] {
+        let (mut accept, mut dismiss) = (None, None);
+        ScrollArea::vertical().id_salt("review").auto_shrink(false).show_rows(ui, 28.0, np + self.suspects.len(), |ui, range| {
+            // Propositions de l'IA d'abord, puis éléments repérés par motif.
+            for i in range.start.min(np)..range.end.min(np) {
+                let p = &self.ai.proposals[i];
+                let (r, _) = row(ui, t, false, 28.0);
+                let c = pos2(r.left() + 12.0, r.center().y);
+                ui.painter().text(c, Align2::CENTER_CENTER, icon::IDEA, FontId::new(12.0, icons()), t.keyword.0);
+                let col = |a: f32, b: f32| Rect::from_x_y_ranges(r.left() + a..=r.left() + b, r.y_range());
+                elide(ui, col(26.0, 230.0), &p.find, mono(12.0), t.text);
+                let kind = p.replace.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('_');
+                elide(ui, col(240.0, r.width() - 190.0), &trf!("proposé par l'IA : {kind}", kind = kind), FontId::proportional(11.5), t.muted);
+                actions(ui, r, |ui| {
+                    if ui.small_button(tr("Écarter")).on_hover_text(tr("Retirer de la liste")).clicked() {
+                        dismiss = Some(i);
+                    }
+                    if ui.small_button(tr("Ajouter")).on_hover_text(tr("Ajouter aux mots-clés")).clicked() {
+                        accept = Some(i);
+                    }
+                });
+            }
+            for s in &self.suspects[range.start.max(np) - np..range.end.max(np) - np] {
                 let (r, resp) = row(ui, t, false, 28.0);
                 let c = pos2(r.left() + 12.0, r.center().y);
                 ui.painter().text(c, Align2::CENTER_CENTER, icon::WARN, FontId::new(12.0, icons()), t.warn);
@@ -389,7 +428,11 @@ impl App {
                 }
             }
         });
-        if let Some(v) = keyword {
+        if let Some(i) = accept {
+            self.accept_proposal(i);
+        } else if let Some(i) = dismiss {
+            self.ai.proposals.remove(i);
+        } else if let Some(v) = keyword {
             self.start_keyword(&v);
         } else if let Some(v) = exclude {
             self.exclude(&v);

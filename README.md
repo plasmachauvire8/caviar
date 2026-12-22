@@ -99,6 +99,8 @@ By default it uses [GLiNER](https://huggingface.co/urchade/gliner_multi-v2.1) (m
 
 On a 4-core processor: about 2 s for a short text, loading included, and 20 s for a 100 KB log. A line that differs from another only by numbers (time, PID, port, IP address) is read once.
 
+In the interface: with `caviar-ia.exe` next to `Caviar.exe`, the « AI analysis » link of the status bar analyzes the original text. The names found and still in clear join the « To review » pane, to add to keywords one by one or all at once. The text goes through a pipe: nothing is written to disk.
+
 - `--threads <n>` limits the cores used; `--threshold <n>` sets the minimum confidence (0.25); `-v` shows each value and its confidence.
 - `--ollama [model]` goes through a chat model served by [Ollama](https://ollama.com) instead: slower, useful with a graphics card. Only a `127.0.0.1` address is accepted, and Ollama's remote models are refused.
 - System accounts (`root`…) are left out.

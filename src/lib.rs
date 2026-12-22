@@ -1,4 +1,5 @@
 //! Caviar : anonymisation réversible et comparaison de textes, sans accès réseau.
+pub mod ai;
 pub mod clipboard;
 pub mod diff;
 pub mod engine;
