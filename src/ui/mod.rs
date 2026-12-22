@@ -127,6 +127,8 @@ struct Ai {
     due: Option<Instant>,
     /// Empreinte du dernier texte analysé : pas deux fois le même.
     analyzed: u64,
+    /// Empreinte du texte pour lequel `due` a été fixé.
+    due_for: u64,
 }
 
 /// Passerelle IA : serveur local, lancé avec Caviar.
@@ -605,14 +607,22 @@ impl App {
             return;
         }
         let w = &self.workspaces[self.active];
-        if !w.from_left || w.left.trim().is_empty() || fingerprint(&w.left) == self.ai.analyzed {
+        let hash = fingerprint(&w.left);
+        if !w.from_left || w.left.trim().is_empty() || hash == self.ai.analyzed {
+            self.ai.due = None;
             return;
         }
         let now = Instant::now();
-        match self.ai.due {
-            None => self.ai.due = Some(now + AI_DELAY),
-            Some(t) if t <= now && self.ai_ready() && !self.job.running => self.start_ai(ctx),
-            Some(t) => ctx.request_repaint_after(t.saturating_duration_since(now).max(Duration::from_millis(200))),
+        // Compté depuis la dernière frappe : un texte qui change repousse l'analyse.
+        if self.ai.due_for != hash {
+            (self.ai.due, self.ai.due_for) = (Some(now + AI_DELAY), hash);
+        }
+        let due = *self.ai.due.get_or_insert(now + AI_DELAY);
+        if due <= now && self.ai_ready() && !self.job.running {
+            self.start_ai(ctx);
+        } else {
+            // Sans cette demande, aucune image ne viendrait tant que rien ne bouge.
+            ctx.request_repaint_after(due.saturating_duration_since(now).max(Duration::from_millis(100)));
         }
     }
 

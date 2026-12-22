@@ -398,3 +398,26 @@ fn ai_suggestions_are_checked_then_added() {
     b.settle();
     assert_eq!(b.app.ai_proposals(), [("Brightwell", "ORGANISATION_01")], "un échec ne change rien");
 }
+
+/// « Analyse IA » allumée : l'analyse part seule après la saisie, sans clic ni mouvement de
+/// souris. Les images ne sont produites que lorsque l'interface en demande, comme eframe.
+#[test]
+fn ai_analysis_runs_by_itself_when_switched_on() {
+    let mut b = Bench::new("ia-auto");
+    let url = fake_ollama();
+    use_model(&mut b, &url, "m");
+    b.app.settings_mut().ai.analysis = true;
+    b.app.set_text(Side::Left, "Nadia Okafor (Brightwell) appelle Paul.".into(), None);
+    let start = std::time::Instant::now();
+    while b.app.ai_proposals().is_empty() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "analyse jamais lancée");
+        b.time += 0.05;
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1300.0, 800.0))), time: Some(b.time), focused: true, ..Default::default() };
+        let out = b.ctx.run(raw, |ctx| b.app.frame(ctx));
+        let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay);
+        // Ni image demandée ni analyse en cours : l'interface attendrait un évènement.
+        assert!(delay < std::time::Duration::from_secs(5) || !b.app.is_idle(), "aucune image demandée");
+        std::thread::sleep(delay.min(std::time::Duration::from_millis(100)));
+    }
+    assert!(b.app.ai_proposals().iter().any(|(f, _)| *f == "Nadia Okafor"));
+}
