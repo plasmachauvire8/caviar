@@ -477,6 +477,8 @@ impl App {
                     ("Ctrl+K", tr("Afficher ou masquer le panneau")),
                     (tr("F7, Maj+F7"), tr("Différence suivante, précédente")),
                     ("Ctrl+,", tr("Réglages")),
+                    ("Ctrl+Alt+A", tr("Partout : anonymiser le champ où l'on écrit")),
+                    ("Ctrl+Alt+R", tr("Partout : restaurer la sélection dans le presse-papiers")),
                 ] {
                     ui.label(RichText::new(k).monospace().color(t.muted));
                     ui.label(v);
@@ -635,6 +637,38 @@ impl App {
         });
         muted(ui, tr("Pour tout le compte, chaque session passe par Caviar, y compris celle qui sert à le configurer : garder Caviar ouvert, ou retirer le réglage avant de le fermer."));
         ui.label(RichText::new(tr("Ce réglage vaut pour Claude Code en ligne de commande (claude) et dans VS Code. L'application de bureau Claude l'ignore : elle ne passe par une passerelle que via Aide, Dépannage, Mode développeur, puis Developer, Configure Third-Party Inference, avec une clé d'API (pas la connexion claude.ai), et coupe alors Remote Control.")).color(t.warn).size(12.0));
+
+        section(ui, t, tr("Application de bureau Claude : protection par projet"));
+        muted(ui, tr("Sans clé d'API ni changement de compte : des hooks du projet font anonymiser par Caviar ce que Claude lit (fichiers, commandes) et restaurer ce qu'il écrit. Ctrl+Alt+A anonymise le message avant l'envoi ; un message non anonymisé est bloqué. Les réponses affichées gardent les remplaçants : Ctrl+Alt+R sur une sélection la restaure dans le presse-papiers."));
+        let projects: Vec<String> = self.settings.gateway.projects.iter().map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()).collect();
+        if projects.is_empty() {
+            muted(ui, tr("Ajouter d'abord un dossier dans Réglages, Passerelle IA, Projets à anonymiser."));
+        }
+        if crate::tools::hook_command(port).is_none() {
+            ui.label(RichText::new(tr("caviar-cli.exe absent à côté de Caviar.exe")).color(t.warn).size(12.0));
+        }
+        for dir in &projects {
+            let path = std::path::Path::new(dir);
+            let on = crate::tools::hooks_installed(path);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(dir).monospace());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let result = if on {
+                        ui.button(tr("Retirer")).clicked().then(|| crate::tools::hooks_remove(path).map(|_| tr("Hooks retirés.")))
+                    } else {
+                        ui.button(tr("Protéger")).clicked().then(|| crate::tools::hooks_install(path, port).map(|_| tr("Hooks posés. Nouvelles sessions de ce projet seulement.")))
+                    };
+                    let state = if on { (tr("protégé"), t.text) } else { (tr("non protégé"), t.muted) };
+                    ui.label(RichText::new(state.0).color(state.1).size(12.0));
+                    if let Some(r) = result {
+                        (*message, *error) = match r {
+                            Ok(m) => (m.to_owned(), false),
+                            Err(e) => (e, true),
+                        };
+                    }
+                });
+            });
+        }
 
         section(ui, t, "Codex");
         muted(ui, tr("À ajouter à %USERPROFILE%\\.codex\\config.toml :"));

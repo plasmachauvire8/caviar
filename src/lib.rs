@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod diff;
 pub mod engine;
 pub mod gateway;
+pub mod hotkeys;
 pub mod ia;
 pub mod lang;
 pub mod lists;

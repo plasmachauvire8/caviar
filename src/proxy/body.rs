@@ -77,6 +77,11 @@ pub fn texts(body: &Value) -> Vec<String> {
     out
 }
 
+/// Applique `f` à chaque chaîne non structurelle d'une valeur (contenu binaire compris).
+pub fn each_string(v: &mut Value, f: &mut dyn FnMut(&mut String)) {
+    let _ = walk(v, false, true, f);
+}
+
 /// Contenu que le moteur ne sait pas lire.
 fn is_binary(o: &serde_json::Map<String, Value>) -> bool {
     match o.get("type").and_then(Value::as_str) {

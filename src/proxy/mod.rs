@@ -3,6 +3,7 @@
 //! d'API passent dans les en-têtes, sans être lues ni enregistrées.
 pub mod cli;
 pub mod body;
+pub mod hook;
 mod stream;
 
 use body::Rules;
@@ -91,6 +92,8 @@ pub struct Proxy {
     pub models: Arc<crate::ia::Shared>,
     /// Journal : (erreur ?, ligne). Ni contenu ni valeur n'y figure.
     pub log: Box<dyn Fn(bool, String) + Send + Sync>,
+    /// Message bloqué par le hook : mettre sa version anonymisée dans le presse-papiers.
+    pub clipboard: std::sync::atomic::AtomicBool,
 }
 
 impl Proxy {
@@ -103,6 +106,7 @@ impl Proxy {
             ai: Mutex::default(),
             models: Arc::default(),
             log: Box::new(|error, line| eprintln!("{}{line}", if error { "caviar : " } else { "" })),
+            clipboard: std::sync::atomic::AtomicBool::new(true),
         }
     }
 
@@ -135,6 +139,17 @@ fn normalize(path: &str) -> String {
     path.trim().trim_matches(['"', '\'', '`']).replace('/', "\\").trim_end_matches('\\').to_lowercase()
 }
 
+/// `dir` (déjà normalisé) est l'un des projets, ou dans l'un d'eux.
+fn under_any(dir: &str, projects: &[String]) -> bool {
+    projects.iter().any(|p| dir == p || dir.starts_with(&format!("{p}\\")))
+}
+
+/// Un dossier de travail (celui d'un hook) fait-il partie des projets ? Liste vide : oui.
+pub fn dir_in_projects(dir: &str, projects: &[String]) -> bool {
+    let projects: Vec<String> = projects.iter().map(|p| normalize(p)).filter(|p| !p.is_empty()).collect();
+    projects.is_empty() || under_any(&normalize(dir), &projects)
+}
+
 /// Dossiers de travail annoncés dans la requête : « Primary working directory: … » de
 /// Claude Code, « <cwd>…</cwd> » de Codex.
 fn working_dirs(body: &Value) -> Vec<String> {
@@ -164,7 +179,7 @@ pub fn in_projects(raw: &[u8], projects: &[String]) -> bool {
     }
     let Ok(body) = serde_json::from_slice::<Value>(raw) else { return true };
     let projects: Vec<String> = projects.iter().map(|p| normalize(p)).filter(|p| !p.is_empty()).collect();
-    let under = |dir: &str| projects.iter().any(|p| dir == p || dir.starts_with(&format!("{p}\\")));
+    let under = |dir: &str| under_any(dir, &projects);
     let dirs = working_dirs(&body);
     if dirs.is_empty() || dirs.iter().any(|d| under(d)) {
         return true;
@@ -220,6 +235,9 @@ impl Proxy {
         let url = request.url().to_owned();
         let path = url.split('?').next().unwrap_or("");
         let method = request.method().clone();
+        if request.method() == &Method::Post && path == hook::PATH {
+            return self.hook(request);
+        }
         let config = self.config();
         if !config.ready {
             return refuse(&self.log, request, 503, tr("passerelle pas prête : ouvrir le coffre de Caviar"));
@@ -285,7 +303,14 @@ impl Proxy {
             .ok()
             .filter(Value::is_object)
             .ok_or_else(|| (400, tr("requête illisible : rien n'est transmis").to_owned()))?;
-        let (found, added) = self.analyze(config, &body)?;
+        let rules = self.anonymize_body(config, &mut body, path, config.allow_binary)?;
+        Ok((body.to_string().into_bytes(), rules))
+    }
+
+    /// Anonymise un corps de requête sur place ; rend les règles appliquées, qui serviront
+    /// au retour. `path` : libellé du journal.
+    fn anonymize_body(&self, config: &Config, body: &mut Value, path: &str, allow_binary: bool) -> Result<Arc<Rules>, (u16, String)> {
+        let (found, added) = self.analyze(config, body)?;
         let rules = match found.is_empty() {
             true => Cow::Borrowed(&config.rules),
             false => {
@@ -295,7 +320,7 @@ impl Proxy {
             }
         };
         let mut map = self.mapping.lock().unwrap_or_else(PoisonError::into_inner);
-        let n = rules.anonymize(&mut body, &mut map, config.allow_binary).map_err(|e| (400, e))?;
+        let n = rules.anonymize(body, &mut map, allow_binary).map_err(|e| (400, e))?;
         if let Some(p) = &self.mapping_file {
             vault::save_mapping(p, &map).map_err(|e| (500, e))?;
         }
@@ -305,7 +330,46 @@ impl Proxy {
             line += &format!(", {}", crate::lang::count(added, "nom trouvé par l'IA", "noms trouvés par l'IA"));
         }
         (self.log)(false, line);
-        Ok((body.to_string().into_bytes(), Arc::new(rules.into_owned())))
+        Ok(Arc::new(rules.into_owned()))
+    }
+
+    /// Règles du moment pour restaurer : celles de Caviar et les noms trouvés par l'IA.
+    fn current_rules(&self, config: &Config) -> Rules {
+        let mut rules = config.rules.clone();
+        rules.keywords.extend(self.ai.lock().unwrap_or_else(PoisonError::into_inner).keywords.iter().cloned());
+        rules
+    }
+
+    /// Anonymise toutes les chaînes d'une valeur (texte, résultat d'outil…), avec les
+    /// correspondances de la passerelle : mêmes remplaçants partout.
+    pub fn protect(&self, value: &mut Value, label: &str) -> Result<(), String> {
+        let config = self.config();
+        if !config.ready {
+            return Err(tr("passerelle pas prête : ouvrir le coffre de Caviar").into());
+        }
+        let mut body = json!({ "messages": [{ "role": "user", "content": value.take() }] });
+        let done = self.anonymize_body(&config, &mut body, label, true).map(drop).map_err(|(_, e)| e);
+        *value = body["messages"][0]["content"].take();
+        done
+    }
+
+    /// Restaure toutes les chaînes d'une valeur.
+    pub fn restore(&self, value: &mut Value) {
+        let rules = self.current_rules(&self.config());
+        let map = self.mapping.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        rules.restore(value, &map);
+    }
+
+    pub fn protect_text(&self, text: &str, label: &str) -> Result<String, String> {
+        let mut v = Value::String(text.to_owned());
+        self.protect(&mut v, label)?;
+        Ok(v.as_str().unwrap_or_default().to_owned())
+    }
+
+    pub fn restore_text(&self, text: &str) -> String {
+        let mut v = Value::String(text.to_owned());
+        self.restore(&mut v);
+        v.as_str().unwrap_or_default().to_owned()
     }
 
     /// Analyse par IA des textes encore jamais vus. Rend tous les noms trouvés depuis le

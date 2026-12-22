@@ -118,6 +118,70 @@ pub fn env_snippet(port: u16) -> String {
     format!("ANTHROPIC_BASE_URL={url}\nOPENAI_BASE_URL={url}/v1\n")
 }
 
+// ------------------------------------------------------------------ hooks d'un projet
+
+/// Commande des hooks : caviar-cli.exe à côté de Caviar.exe, relié à la passerelle.
+pub fn hook_command(port: u16) -> Option<String> {
+    let cli = std::env::current_exe().ok()?.parent()?.join("caviar-cli.exe");
+    cli.is_file().then(|| format!("\"{}\" hook --port {port}", cli.display().to_string().replace('\\', "/")))
+}
+
+fn is_ours(entry: &Value) -> bool {
+    entry["hooks"].as_array().is_some_and(|h| {
+        h.iter().any(|x| x["command"].as_str().is_some_and(|c| c.contains("caviar-cli") && c.contains(" hook")))
+    })
+}
+
+/// Réglages locaux du projet : seul ce projet est concerné, et le fichier n'est pas partagé.
+pub fn project_settings(dir: &Path) -> PathBuf {
+    dir.join(".claude").join("settings.local.json")
+}
+
+pub fn hooks_installed(dir: &Path) -> bool {
+    let Ok(m) = read(&project_settings(dir)) else { return false };
+    ["UserPromptSubmit", "PreToolUse", "PostToolUse"]
+        .iter()
+        .all(|e| m.get("hooks").and_then(|h| h.get(*e)).and_then(Value::as_array).is_some_and(|a| a.iter().any(is_ours)))
+}
+
+/// Pose les hooks de Caviar dans le projet, sans toucher aux autres.
+pub fn hooks_install(dir: &Path, port: u16) -> Result<(), String> {
+    let command = hook_command(port).ok_or_else(|| tr("caviar-cli.exe absent à côté de Caviar.exe").to_owned())?;
+    let path = project_settings(dir);
+    let mut m = read(&path)?;
+    let hooks = m.entry("hooks").or_insert_with(|| Value::Object(Map::new()));
+    let Some(hooks) = hooks.as_object_mut() else { return Err(tr("réglage « hooks » inattendu dans le fichier du projet").into()) };
+    // Analyse IA possible : jusqu'à deux minutes.
+    let ours = serde_json::json!([{ "type": "command", "command": command, "timeout": 120 }]);
+    for (event, matcher) in [("UserPromptSubmit", None), ("PreToolUse", Some("*")), ("PostToolUse", Some("*"))] {
+        let list = hooks.entry(event).or_insert_with(|| Value::Array(vec![]));
+        let Some(list) = list.as_array_mut() else { return Err(tr("réglage « hooks » inattendu dans le fichier du projet").into()) };
+        list.retain(|e| !is_ours(e));
+        let mut entry = serde_json::json!({ "hooks": ours });
+        if let Some(m) = matcher {
+            entry["matcher"] = m.into();
+        }
+        list.push(entry);
+    }
+    write(&path, &m)
+}
+
+/// Retire les hooks de Caviar du projet, et eux seuls.
+pub fn hooks_remove(dir: &Path) -> Result<(), String> {
+    let path = project_settings(dir);
+    let mut m = read(&path)?;
+    if let Some(hooks) = m.get_mut("hooks").and_then(Value::as_object_mut) {
+        for list in hooks.values_mut().filter_map(Value::as_array_mut) {
+            list.retain(|e| !is_ours(e));
+        }
+        hooks.retain(|_, v| v.as_array().is_none_or(|a| !a.is_empty()));
+        if hooks.is_empty() {
+            m.remove("hooks");
+        }
+    }
+    write(&path, &m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +208,37 @@ mod tests {
         std::fs::write(&path, "pas du json").unwrap();
         assert!(claude_apply(&path, 8484).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "pas du json");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn project_hooks_are_added_and_removed_without_loss() {
+        let dir = std::env::temp_dir().join(format!("caviar-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = project_settings(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let theirs = r#"{"permissions":{"allow":["Bash(ls)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"autre.exe"}]}]}}"#;
+        std::fs::write(&path, theirs).unwrap();
+        // Sans caviar-cli.exe à côté du programme de test : refusé, fichier intact.
+        if hook_command(8484).is_none() {
+            assert!(hooks_install(&dir, 8484).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
+        }
+        // Pose à la main, comme le ferait hooks_install, puis retrait.
+        let mut m = read(&path).unwrap();
+        let ours = serde_json::json!({ "matcher": "*", "hooks": [{ "type": "command", "command": "\"C:/x/caviar-cli.exe\" hook --port 8484" }] });
+        for e in ["UserPromptSubmit", "PreToolUse", "PostToolUse"] {
+            let list = m.entry("hooks").or_insert(serde_json::json!({}))[e].as_array().cloned().unwrap_or_default();
+            let mut list = list;
+            list.push(ours.clone());
+            m["hooks"][e] = list.into();
+        }
+        write(&path, &m).unwrap();
+        assert!(hooks_installed(&dir));
+        hooks_remove(&dir).unwrap();
+        assert!(!hooks_installed(&dir));
+        let after: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(after, serde_json::from_str::<Value>(theirs).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

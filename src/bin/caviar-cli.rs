@@ -15,6 +15,7 @@ fn help() -> &'static str {
     tr(r"Utilisation : caviar-cli <anonymize|restore> [options] [fichiers…]
        caviar-cli ia --help       repérer les noms avec un modèle d'IA
        caviar-cli proxy --help    passerelle IA seule, sans l'interface
+       caviar-cli hook [--port n] hook de Claude Code, relié au Caviar ouvert
 
 Sans fichier, lit l'entrée standard et écrit le résultat sur la sortie standard.
 
@@ -185,6 +186,7 @@ fn main() -> ExitCode {
     match all.next().as_deref() {
         Some("ia") => return caviar::ia::cli::main(all.collect()),
         Some("proxy") => return caviar::proxy::cli::main(all.collect()),
+        Some("hook") => return caviar::proxy::hook::cli(all.collect()),
         _ => {}
     }
     let args = match parse(std::env::args_os().skip(1)) {

@@ -91,6 +91,17 @@ $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 
 Sans l'interface : `caviar-cli proxy --lists listes.json [--ai]`.
 
+### Application de bureau Claude : protection par projet
+
+L'application de bureau ignore `ANTHROPIC_BASE_URL`. Sans clé d'API ni changement de compte, des hooks posés dans le projet (Réglages, « Passerelle IA », « Configurer les outils », « Protéger ») font passer par Caviar ce que Claude lit et écrit :
+
+- résultats d'outils (fichiers lus, sorties de commandes, recherches…) anonymisés avant que le modèle les lise ;
+- entrées des outils locaux (commandes, fichiers écrits) restaurées avant d'agir sur le poste ; celles des outils réseau (recherche web, serveurs MCP) gardent les remplaçants ;
+- message tapé ou collé : **Ctrl+Alt+A** l'anonymise sur place avant l'envoi ; un message envoyé sans l'être est bloqué, et sa version anonymisée est mise dans le presse-papiers ;
+- réponses affichées avec les remplaçants : **Ctrl+Alt+R** sur une sélection la restaure dans le presse-papiers.
+
+Caviar fermé ou coffre verrouillé : outils refusés, messages bloqués, rien ne passe en clair. Les fichiers joints avec `@` et le contenu de `CLAUDE.md` n'empruntent pas les outils : ils ne sont pas anonymisés.
+
 ## Analyse IA
 
 L'interrupteur « Analyse IA » cherche les noms qu'aucun motif ne décrit : personnes, organisations, lieux, projets, machines, comptes. Le texte d'origine est analysé peu après chaque changement ; les noms trouvés et restés en clair s'ajoutent au volet « À vérifier ». Les requêtes de la passerelle sont analysées aussi, et chaque texte une seule fois. Le modèle ne réécrit rien : ses trouvailles deviennent des mots-clés.

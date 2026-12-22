@@ -326,3 +326,49 @@ fn only_listed_projects_are_anonymized() {
     assert_eq!(post(&format!("{url}/v1/messages"), &ours).0, 200);
     assert!(!seen.recv().unwrap().body.contains("acme"), "projet listé : anonymisé");
 }
+
+/// Hooks de Claude Code : message non anonymisé bloqué (sa version anonymisée passe),
+/// résultat d'outil anonymisé, entrée d'outil local restaurée, outil réseau laissé tel quel.
+#[test]
+fn hooks_protect_what_the_model_reads() {
+    use caviar::proxy::hook;
+    let (url, _seen, proxy) = setup("application/json", echo);
+    proxy.clipboard.store(false, std::sync::atomic::Ordering::Relaxed);
+    let cwd = "C:\\Projets\\CaviarTEST";
+    let mut config = Config::new(proxy.config().rules.clone(), false);
+    config.projects = vec![cwd.into()];
+    proxy.set_config(config);
+
+    let prompt = |p: &str| json!({ "hook_event_name": "UserPromptSubmit", "cwd": cwd, "prompt": p });
+    let blocked = proxy.hook_answer(&prompt("Écris à jean@acme.fr"));
+    assert_eq!(blocked["decision"], "block", "{blocked}");
+    let clean = proxy.protect_text("Écris à jean@acme.fr", "test").unwrap();
+    assert!(!clean.contains("acme"), "{clean}");
+    assert_eq!(proxy.hook_answer(&prompt(&clean)), json!({}), "déjà anonymisé : accepté");
+    assert_eq!(proxy.hook_answer(&prompt("Bonjour")), json!({}));
+
+    let read = json!({ "hook_event_name": "PostToolUse", "cwd": cwd, "tool_name": "Read",
+        "tool_input": { "file_path": "x" }, "tool_response": { "type": "text", "file": { "content": "user=marie sur srv-db01 pour acme" } } });
+    let out = proxy.hook_answer(&read);
+    let shown = &out["hookSpecificOutput"]["updatedToolOutput"];
+    assert_eq!(shown["type"], "text", "même forme");
+    let text = shown["file"]["content"].as_str().unwrap();
+    assert!(!text.contains("acme") && !text.contains("srv-db01"), "{text}");
+
+    let bash = json!({ "hook_event_name": "PreToolUse", "cwd": cwd, "tool_name": "Bash", "tool_input": { "command": format!("echo {text}") } });
+    let restored = proxy.hook_answer(&bash);
+    assert_eq!(restored["hookSpecificOutput"]["updatedInput"]["command"], "echo user=marie sur srv-db01 pour acme");
+    let web = json!({ "hook_event_name": "PreToolUse", "cwd": cwd, "tool_name": "WebSearch", "tool_input": { "query": text } });
+    assert_eq!(proxy.hook_answer(&web), json!({}), "rien de restauré vers le web");
+
+    let other = json!({ "hook_event_name": "PostToolUse", "cwd": "C:\\Projets\\Autre", "tool_name": "Read", "tool_response": "acme" });
+    assert_eq!(proxy.hook_answer(&other), json!({}), "autre projet");
+
+    // Par HTTP, comme caviar-cli hook ; et la réponse prudente quand Caviar manque.
+    let mut r = agent().post(format!("{url}{}", hook::PATH)).send(read.to_string()).unwrap();
+    let v: Value = serde_json::from_str(&r.body_mut().read_to_string().unwrap()).unwrap();
+    assert!(!v.to_string().contains("acme"), "{v}");
+    let closed = hook::closed(&read, "fermé");
+    assert_eq!(closed["hookSpecificOutput"]["updatedToolOutput"]["file"]["content"], "[fermé]");
+    assert_eq!(hook::closed(&bash, "fermé")["hookSpecificOutput"]["permissionDecision"], "deny");
+}

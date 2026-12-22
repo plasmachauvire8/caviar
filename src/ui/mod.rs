@@ -101,6 +101,8 @@ enum Done {
     Ai(Result<Vec<Keyword>, String>, u64),
     /// Journal de la passerelle n° `.0` : (erreur ?, ligne).
     Gateway(u64, bool, String),
+    /// Résultat d'un raccourci global : (erreur ?, message).
+    Hotkey(bool, String),
 }
 
 /// Suivi d'un calcul : au plus un à la fois, toujours suivi d'un nouveau si l'entrée a changé.
@@ -260,6 +262,11 @@ impl App {
             Err(e) => self.notify(e, true),
         }
         self.hide_at_start = hidden && self.tray.is_some();
+        let (tx, c) = (std::sync::Mutex::new(self.tx.clone()), ctx.clone());
+        crate::hotkeys::start(move |error, text| {
+            let _ = tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).send(Done::Hotkey(error, text));
+            c.request_repaint();
+        });
     }
 
     /// Fermeture demandée : en arrière-plan si c'est voulu, sinon vraiment.
@@ -797,6 +804,7 @@ impl App {
                 (self.gateway.status, self.gateway.error) = (line, error);
             }
             Done::Gateway(..) => {}
+            Done::Hotkey(error, text) => self.notify(text, error),
             Done::Text { generation, src, forward, out, mapping, rows, suspects } => {
                 self.job.running = false;
                 if generation != self.job.generation {

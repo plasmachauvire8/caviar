@@ -27,6 +27,13 @@ pub struct Control {
     pub projects: Vec<String>,
 }
 
+/// Passerelle en service, pour les raccourcis globaux (fenêtre masquée comprise).
+pub static ACTIVE: std::sync::RwLock<Option<Arc<Proxy>>> = std::sync::RwLock::new(None);
+
+pub fn active() -> Option<Arc<Proxy>> {
+    ACTIVE.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
 pub struct Gateway {
     server: Arc<tiny_http::Server>,
     pub proxy: Arc<Proxy>,
@@ -53,6 +60,7 @@ impl Gateway {
         let proxy = Arc::new(proxy);
         let (s, p) = (server.clone(), proxy.clone());
         std::thread::spawn(move || serve(s, p));
+        *ACTIVE.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(proxy.clone());
         Ok(Self { server, proxy, port, last: String::new() })
     }
 
@@ -69,5 +77,9 @@ impl Gateway {
 impl Drop for Gateway {
     fn drop(&mut self) {
         self.server.unblock();
+        let mut active = ACTIVE.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if active.as_ref().is_some_and(|p| Arc::ptr_eq(p, &self.proxy)) {
+            *active = None;
+        }
     }
 }
