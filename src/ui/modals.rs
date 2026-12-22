@@ -381,7 +381,17 @@ impl App {
         let height = (ui.ctx().content_rect().height() - 160.0).min(560.0);
         ScrollArea::vertical().max_height(height).min_scrolled_height(height).show(ui, |ui| {
             ui.set_width(ui.available_width() - 10.0);
+            section(ui, t, tr("Démarrage"));
+            let mut on = self.starts_with_windows;
+            if switch(ui, t, &mut on, tr("Démarrer avec Windows (en arrière-plan)")) {
+                match crate::tray::set_starts_with_windows(on) {
+                    Ok(()) => self.starts_with_windows = on,
+                    Err(e) => self.notify(e, true),
+                }
+            }
             let s = &mut self.settings;
+            switch(ui, t, &mut s.background, tr("Fermer la fenêtre garde Caviar ouvert (zone de notification)"));
+
             section(ui, t, tr("Apparence"));
             ui.horizontal(|ui| {
                 ui.label(tr("Thème"));
@@ -415,17 +425,6 @@ impl App {
             if s.clear_clipboard {
                 ui.add(egui::Slider::new(&mut s.clear_delay, 5..=300).suffix(" s").logarithmic(true));
             }
-
-            section(ui, t, tr("Arrière-plan"));
-            switch(ui, t, &mut s.background, tr("Fermer la fenêtre garde Caviar ouvert (zone de notification)"));
-            let mut on = self.starts_with_windows;
-            if switch(ui, t, &mut on, tr("Lancer Caviar à l'ouverture de session Windows, en arrière-plan")) {
-                match crate::tray::set_starts_with_windows(on) {
-                    Ok(()) => self.starts_with_windows = on,
-                    Err(e) => self.notify(e, true),
-                }
-            }
-            let s = &mut self.settings;
 
             section(ui, t, tr("Ne jamais remplacer"));
             let mut text = s.exclusions.join("\n");
@@ -612,6 +611,7 @@ impl App {
             }
         });
         muted(ui, tr("Pour tout le compte, chaque session passe par Caviar, y compris celle qui sert à le configurer : garder Caviar ouvert, ou retirer le réglage avant de le fermer."));
+        ui.label(RichText::new(tr("Ce réglage vaut pour Claude Code en ligne de commande (claude) et dans VS Code. L'application de bureau Claude l'ignore : elle ne passe par une passerelle que via Aide, Dépannage, Mode développeur, puis Developer, Configure Third-Party Inference, avec une clé d'API (pas la connexion claude.ai), et coupe alors Remote Control.")).color(t.warn).size(12.0));
 
         section(ui, t, "Codex");
         muted(ui, tr("À ajouter à %USERPROFILE%\\.codex\\config.toml :"));

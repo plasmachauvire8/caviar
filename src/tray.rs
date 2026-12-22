@@ -52,11 +52,11 @@ pub fn create(ctx: &egui::Context) -> Result<Tray, String> {
     }));
     let c = ctx.clone();
     TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
-        let open = match e {
-            TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => true,
-            TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } => true,
-            _ => false,
-        };
+        let open = matches!(
+            e,
+            TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }
+                | TrayIconEvent::DoubleClick { button: MouseButton::Left, .. }
+        );
         if open {
             show_own();
             c.request_repaint();

@@ -84,7 +84,7 @@ $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 - Listens on `127.0.0.1` only, refuses requests coming from a web page. API keys are passed on, never saved.
 - Vault locked at start: everything is refused until it is opened. Locked again later, the lists already given stay in use.
 - Requests holding images or files are refused, unless set otherwise (they then go as they are).
-- With Caviar closed, the tools can no longer reach their provider: closing the window keeps it in the background, in the notification area (« Quit » in its menu stops it), and it can start when you sign in (Settings, « Background »).
+- With Caviar closed, the tools can no longer reach their provider: closing the window keeps it in the background, in the notification area (« Quit » in its menu stops it), and it can start when you sign in (Settings, « Startup »).
 
 **Detection relies on patterns: a missed value leaves in clear.** Add your sensitive words to the keywords, turn on the AI analysis, or « Also replace items to review ».
 

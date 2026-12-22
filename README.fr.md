@@ -84,7 +84,7 @@ $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 - Écoute sur `127.0.0.1` seulement, refuse les requêtes venant d'une page web. Les clés d'API sont transmises, jamais enregistrées.
 - Coffre fermé au lancement : tout est refusé jusqu'à son ouverture. Refermé ensuite, les listes déjà données restent en service.
 - Les requêtes contenant des images ou des fichiers sont refusées, sauf réglage contraire (ils partent alors tels quels).
-- Caviar fermé, les outils ne joignent plus leur fournisseur : fermer la fenêtre le garde en arrière-plan, dans la zone de notification (« Quitter » dans son menu l'arrête), et il peut se lancer à l'ouverture de session (Réglages, « Arrière-plan »).
+- Caviar fermé, les outils ne joignent plus leur fournisseur : fermer la fenêtre le garde en arrière-plan, dans la zone de notification (« Quitter » dans son menu l'arrête), et il peut se lancer à l'ouverture de session (Réglages, « Démarrage »).
 
 **La détection repose sur des motifs : une valeur manquée part en clair.** Ajoutez vos mots sensibles aux mots-clés, allumez l'analyse IA, ou « Remplacer aussi les éléments à vérifier ».
 
