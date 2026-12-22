@@ -122,6 +122,37 @@ pub fn switch(ui: &mut Ui, t: &Theme, on: &mut bool, label: &str) -> bool {
     resp.changed()
 }
 
+/// Interrupteur compact pour une barre : libellé puis glissière, à sa largeur. `dot` :
+/// pastille d'état à gauche du libellé (couleur), par exemple pour un service.
+pub fn bar_switch(ui: &mut Ui, t: &Theme, on: &mut bool, label: &str, dot: Option<Color32>) -> Response {
+    let font = FontId::proportional(12.5);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), t.text);
+    let lead = if dot.is_some() { 12.0 } else { 0.0 };
+    let width = lead + galley.size().x + 8.0 + 28.0;
+    let (r, mut resp) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let (enabled, state) = (ui.is_enabled(), *on);
+    resp.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, enabled, state, label));
+    let p = ui.painter();
+    let fade = |c: Color32| if enabled { c } else { c.gamma_multiply(0.45) };
+    if let Some(c) = dot {
+        p.circle_filled(egui::pos2(r.left() + 4.0, r.center().y), 3.5, fade(c));
+    }
+    let color = if resp.hovered() { t.text } else { t.text.gamma_multiply(0.85) };
+    p.text(egui::pos2(r.left() + lead, r.center().y), Align2::LEFT_CENTER, label, font, fade(color));
+    let track = Rect::from_center_size(egui::pos2(r.right() - 14.0, r.center().y), vec2(28.0, 16.0));
+    let k = ui.ctx().animate_bool(resp.id, *on);
+    p.rect_filled(track, 8.0, fade(t.number.lerp_to_gamma(t.accent, k)));
+    p.circle_filled(egui::pos2(egui::lerp(track.left() + 8.0..=track.right() - 8.0, k), track.center().y), 6.0, Color32::WHITE);
+    if resp.has_focus() {
+        p.rect_stroke(track.expand(2.0), 10.0, Stroke::new(1.0_f32, t.accent), StrokeKind::Outside);
+    }
+    resp
+}
+
 /// Texte sur une ligne, coupé par « … » s'il dépasse.
 pub fn elide(ui: &Ui, r: Rect, text: &str, font: FontId, color: Color32) {
     let mut job = egui::text::LayoutJob::simple_singleline(text.replace(['\n', '\r', '\t'], " "), font, color);

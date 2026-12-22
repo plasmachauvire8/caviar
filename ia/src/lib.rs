@@ -8,10 +8,13 @@ pub mod gliner;
 
 use caviar::engine::Keyword;
 use caviar::lang::tr;
+use caviar::model::{AiEngine, AiSettings};
+use std::path::PathBuf;
 use caviar::trf;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::time::Duration;
+use ureq::tls::{RootCerts, TlsConfig};
 use ureq::Agent;
 
 pub const DEFAULT_URL: &str = "http://127.0.0.1:11434";
@@ -53,41 +56,72 @@ pub struct Found {
     pub score: f32,
 }
 
+/// Format du serveur de modèles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Api {
+    Ollama,
+    /// `/v1/chat/completions` : LM Studio, vLLM, llama.cpp, LocalAI…
+    OpenAi,
+}
+
 pub struct Finder {
     agent: Agent,
     url: String,
     model: String,
+    api: Api,
 }
 
-/// Cette machine seulement : le texte envoyé au modèle n'est pas encore anonymisé.
-fn check_local(url: &str) -> Result<String, String> {
-    let url = url.trim_end_matches('/');
-    let host = url.strip_prefix("http://").unwrap_or("");
+/// Par défaut cette machine seulement : le texte envoyé au modèle n'est pas encore
+/// anonymisé. `remote` : une autre machine est admise, choix explicite de l'utilisateur.
+fn check_url(url: &str, remote: bool) -> Result<String, String> {
+    let url = url.trim().trim_end_matches('/');
+    let rest = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://")).unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = url.strip_prefix("http://").map_or("", |_| authority);
     let (name, port) = host.rsplit_once(':').filter(|(_, p)| p.parse::<u16>().is_ok()).unwrap_or((host, ""));
     // `localhost` est écarté : un fichier hosts pourrait l'envoyer ailleurs.
-    if !matches!(name, "127.0.0.1" | "[::1]") || port.is_empty() {
-        return Err(tr("adresse du modèle : http://127.0.0.1:<port> exigé").into());
+    if matches!(name, "127.0.0.1" | "[::1]") && !port.is_empty() && !rest.contains(['?', '#', '@']) {
+        return Ok(url.to_owned());
     }
-    Ok(url.to_owned())
+    // Pas d'identifiants dans l'adresse : « 127.0.0.1:1@ailleurs » tromperait la lecture.
+    if remote && !authority.is_empty() && !authority.contains('@') && !rest.contains(['?', '#']) {
+        return Ok(url.to_owned());
+    }
+    match remote {
+        true => Err(tr("adresse du modèle : http:// ou https:// suivi d'un nom de machine").into()),
+        false => Err(tr("adresse du modèle : http://127.0.0.1:<port> exigé").into()),
+    }
 }
 
 impl Finder {
-    /// Vérifie aussi que le modèle est installé et tourne bien sur cette machine.
-    pub fn new(url: &str, model: &str) -> Result<Self, String> {
+    /// Vérifie aussi que le modèle est installé et, pour Ollama, qu'il ne relaie pas
+    /// le texte vers un service en ligne.
+    pub fn new(url: &str, model: &str, api: Api, remote: bool) -> Result<Self, String> {
         let config = Agent::config_builder()
             .http_status_as_error(false)
-            // Ni proxy de l'environnement, ni redirection : rien ne doit sortir du poste.
+            // Ni proxy de l'environnement, ni redirection : le texte va là où on l'a dit.
             .proxy(None)
             .max_redirects(0)
             .max_redirects_will_error(false)
             .timeout_global(Some(Duration::from_secs(300)))
+            // Serveur en HTTPS sur le réseau : les certificats de Windows.
+            .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
             .build();
-        let finder = Self { agent: config.into(), url: check_local(url)?, model: model.into() };
-        // Ollama sait relayer certains modèles vers ses serveurs.
-        let info = finder.post("/api/show", json!({ "model": model }))?;
-        let remote = |k: &str| info[k].as_str().is_some_and(|s| !s.is_empty());
-        if remote("remote_host") || remote("remote_model") || model.ends_with("cloud") {
-            return Err(trf!("{model} tourne sur un serveur distant : refusé", model = model));
+        let mut url = check_url(url, remote)?;
+        if api == Api::OpenAi {
+            url = url.strip_suffix("/v1").map(str::to_owned).unwrap_or(url);
+        }
+        if model.trim().is_empty() {
+            return Err(tr("nom du modèle manquant").into());
+        }
+        let finder = Self { agent: config.into(), url, model: model.trim().into(), api };
+        if api == Api::Ollama {
+            // Ollama sait relayer certains modèles vers ses serveurs.
+            let info = finder.post("/api/show", json!({ "model": model }))?;
+            let remote = |k: &str| info[k].as_str().is_some_and(|s| !s.is_empty());
+            if remote("remote_host") || remote("remote_model") || model.ends_with("cloud") {
+                return Err(trf!("{model} tourne sur un serveur distant : refusé", model = model));
+            }
         }
         Ok(finder)
     }
@@ -102,7 +136,10 @@ impl Finder {
             .map_err(unreachable)?;
         let text = r.body_mut().read_to_string().map_err(unreachable)?;
         if r.status().as_u16() == 404 {
-            return Err(trf!("modèle {model} absent : ollama pull {model}", model = self.model));
+            return Err(match self.api {
+                Api::Ollama => trf!("modèle {model} absent : ollama pull {model}", model = self.model),
+                Api::OpenAi => trf!("modèle {model} absent du serveur", model = self.model),
+            });
         }
         let answer = serde_json::from_str(&text).ok().filter(|_| r.status().is_success());
         answer.ok_or_else(|| trf!("réponse inattendue du modèle local ({status})", status = r.status().as_u16()))
@@ -124,19 +161,41 @@ impl Finder {
         }
         let lists: serde_json::Map<_, _> =
             KINDS.iter().map(|k| (k.to_string(), json!({ "type": "array", "items": { "type": "string" } }))).collect();
-        let answer = self.post(
-            "/api/chat",
-            json!({
-                "model": self.model,
-                "stream": false,
-                "keep_alive": "10m",
-                "format": { "type": "object", "properties": lists, "required": KINDS },
-                "options": { "temperature": 0, "seed": 1, "num_ctx": CONTEXT, "num_predict": ANSWER },
-                "messages": [{ "role": "system", "content": PROMPT }, { "role": "user", "content": part }],
-            }),
-        )?;
-        let content = answer["message"]["content"].as_str().unwrap_or("");
-        let complete = answer["done_reason"] == "stop";
+        let schema = json!({ "type": "object", "properties": lists, "required": KINDS, "additionalProperties": false });
+        let messages = json!([{ "role": "system", "content": PROMPT }, { "role": "user", "content": part }]);
+        let (content, complete) = match self.api {
+            Api::Ollama => {
+                let answer = self.post(
+                    "/api/chat",
+                    json!({
+                        "model": self.model,
+                        "stream": false,
+                        "keep_alive": "10m",
+                        "format": schema,
+                        "options": { "temperature": 0, "seed": 1, "num_ctx": CONTEXT, "num_predict": ANSWER },
+                        "messages": messages,
+                    }),
+                )?;
+                (answer["message"]["content"].as_str().unwrap_or("").to_owned(), answer["done_reason"] == "stop")
+            }
+            Api::OpenAi => {
+                let answer = self.post(
+                    "/v1/chat/completions",
+                    json!({
+                        "model": self.model,
+                        "stream": false,
+                        "temperature": 0,
+                        "seed": 1,
+                        "max_tokens": ANSWER,
+                        "response_format": { "type": "json_schema", "json_schema": { "name": "noms", "strict": true, "schema": schema } },
+                        "messages": messages,
+                    }),
+                )?;
+                let choice = &answer["choices"][0];
+                (choice["message"]["content"].as_str().unwrap_or("").to_owned(), choice["finish_reason"] == "stop")
+            }
+        };
+        let content = content.as_str();
         let lists = serde_json::from_str::<Value>(content).ok().filter(|v| complete && v.is_object());
         let Some(lists) = lists else {
             // Réponse coupée, trop de valeurs d'un coup : recommencer par moitiés.
@@ -156,6 +215,51 @@ impl Finder {
         }
         Ok(())
     }
+}
+
+/// Un moteur prêt à l'emploi, choisi d'après les réglages de Caviar.
+pub enum Engine {
+    Gliner(Box<gliner::Gliner>),
+    Server(Finder),
+}
+
+impl Engine {
+    pub fn new(s: &AiSettings) -> Result<Self, String> {
+        Ok(match s.engine {
+            AiEngine::Gliner => {
+                let dir = if s.gliner_dir.trim().is_empty() { default_gliner() } else { model_dir(PathBuf::from(s.gliner_dir.trim())) };
+                Self::Gliner(Box::new(gliner::Gliner::new(&dir, s.threshold, 0)?))
+            }
+            AiEngine::Ollama => Self::Server(Finder::new(&s.url, &s.model, Api::Ollama, s.is_remote())?),
+            AiEngine::OpenAi => Self::Server(Finder::new(&s.url, &s.model, Api::OpenAi, s.is_remote())?),
+        })
+    }
+
+    pub fn find(&mut self, text: &str) -> Result<Vec<Found>, String> {
+        match self {
+            Self::Gliner(g) => g.find(text),
+            Self::Server(f) => f.find(text),
+        }
+    }
+}
+
+/// Dossier « gliner » à côté du programme (usage portable), sinon dans le profil local.
+pub fn default_gliner() -> PathBuf {
+    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("gliner")));
+    match beside.map(model_dir) {
+        Some(d) if d.join("model.onnx").exists() => d,
+        _ => model_dir(PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Caviar").join("gliner")),
+    }
+}
+
+/// L'archive du modèle contient déjà un dossier « gliner » : extraite dans un dossier du
+/// même nom, le modèle est un cran plus bas.
+pub fn model_dir(dir: PathBuf) -> PathBuf {
+    let inner = dir.join("gliner");
+    if !dir.join("model.onnx").exists() && inner.join("model.onnx").exists() {
+        return inner;
+    }
+    dir
 }
 
 /// Trop courte, une valeur serait remplacée au milieu des mots ; sans lettre, c'est un
@@ -220,10 +324,20 @@ mod tests {
     #[test]
     fn only_this_machine_is_accepted() {
         for ok in ["http://127.0.0.1:11434", "http://[::1]:11434/"] {
-            assert!(check_local(ok).is_ok(), "{ok}");
+            assert!(check_url(ok, false).is_ok(), "{ok}");
         }
         for bad in ["http://localhost:1", "http://127.0.0.1", "https://127.0.0.1:1", "http://exemple.fr:80", "http://127.0.0.1:1@exemple.fr:80", "http://127.0.0.1.exemple.fr:80", "http://exemple.fr/127.0.0.1:80"] {
-            assert!(check_local(bad).is_err(), "{bad}");
+            assert!(check_url(bad, false).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn another_machine_only_when_asked() {
+        for ok in ["http://192.168.1.20:11434", "https://ia.exemple.fr", "http://gpu-01:8000/v1"] {
+            assert!(check_url(ok, true).is_ok(), "{ok}");
+        }
+        for bad in ["http://127.0.0.1:1@exemple.fr:80", "ftp://exemple.fr", "exemple.fr:80", "http://", "https://a.fr/?x=1"] {
+            assert!(check_url(bad, true).is_err(), "{bad}");
         }
     }
 

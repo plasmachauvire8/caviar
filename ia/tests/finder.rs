@@ -1,6 +1,6 @@
 //! Échanges avec un faux Ollama : aucun modèle n'est nécessaire.
 use caviar::engine::{self, Keyword, Mapping, Options, Request};
-use caviar_ia::{add_keywords, Finder};
+use caviar_ia::{add_keywords, Api, Finder};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -31,7 +31,7 @@ fn found_names_are_replaced_and_restored() {
         stop(json!({ "personnes": ["Sophie", "Sophie Lambert", "Inventé Durand", "de"], "projets": ["Tournesol"] }))
     });
     let text = "Sophie Lambert suit Tournesol. Sophie remplace PERSONNE_01, chef de quai.";
-    let found = Finder::new(&url, "m").unwrap().find(text).unwrap();
+    let found = Finder::new(&url, "m", Api::Ollama, false).unwrap().find(text).unwrap();
     let mut keywords = vec![Keyword { find: "tournesol".into(), replace: "P1".into(), on: true }];
     assert_eq!(add_keywords(&found, text, &mut keywords), 2);
     let options = Options { note: false, ..Default::default() };
@@ -48,19 +48,29 @@ fn a_cut_answer_is_retried_in_halves() {
         _ => json!({ "done_reason": "length", "message": { "content": "{\"personnes\": [" } }),
     });
     let text = "ligne sans nom\n".repeat(80) + "zeus est arrêté\n";
-    assert_eq!(Finder::new(&url, "m").unwrap().find(&text).unwrap().len(), 1);
+    assert_eq!(Finder::new(&url, "m", Api::Ollama, false).unwrap().find(&text).unwrap().len(), 1);
 }
 
 #[test]
 fn an_unusable_answer_is_an_error() {
     let url = ollama(json!({}), |_| json!({ "done_reason": "length", "message": { "content": "" } }));
-    assert!(Finder::new(&url, "m").unwrap().find("zeus est arrêté").is_err());
+    assert!(Finder::new(&url, "m", Api::Ollama, false).unwrap().find("zeus est arrêté").is_err());
 }
 
 #[test]
 fn a_remote_model_is_refused() {
     let url = ollama(json!({ "remote_host": "https://ollama.com:443" }), |_| panic!("texte envoyé"));
-    assert!(Finder::new(&url, "m").is_err());
+    assert!(Finder::new(&url, "m", Api::Ollama, false).is_err());
     let url = ollama(json!({}), |_| panic!("texte envoyé"));
-    assert!(Finder::new(&url, "gros:120b-cloud").is_err());
+    assert!(Finder::new(&url, "gros:120b-cloud", Api::Ollama, false).is_err());
+}
+
+#[test]
+fn an_openai_style_server_is_understood() {
+    let url = ollama(json!({}), |_| {
+        let lists = json!({ "personnes": ["Sophie Lambert"], "machines": ["zeus"] });
+        json!({ "choices": [{ "finish_reason": "stop", "message": { "content": lists.to_string() } }] })
+    });
+    let finder = Finder::new(&format!("{url}/v1"), "m", Api::OpenAi, false).unwrap();
+    assert_eq!(finder.find("Sophie Lambert redémarre zeus").unwrap().len(), 2);
 }

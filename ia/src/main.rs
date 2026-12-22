@@ -5,7 +5,7 @@ use caviar::lang::{self, tr};
 use caviar::model::Workspace;
 use caviar::{lists, trf};
 use caviar_ia::gliner::{Gliner, DEFAULT_THRESHOLD};
-use caviar_ia::{add_keywords, Finder, DEFAULT_OLLAMA_MODEL, DEFAULT_URL};
+use caviar_ia::{add_keywords, default_gliner, model_dir, Api, Finder, DEFAULT_OLLAMA_MODEL, DEFAULT_URL};
 use std::path::PathBuf;
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
@@ -26,7 +26,11 @@ Par défaut, le modèle GLiNER tourne sur le processeur, sans carte graphique ni
       --threads <n>       cœurs du processeur utilisés (tous par défaut)
       --ollama [modèle]   passer plutôt par Ollama (qwen2.5:7b-instruct par défaut),
                           plus lent, utile avec une carte graphique
-      --url <url>         adresse d'Ollama, sur cette machine seulement
+      --openai            passer par un serveur au format OpenAI (LM Studio, vLLM…)
+      --model <nom>       modèle du serveur
+      --url <url>         adresse du serveur, sur cette machine sauf avec --remote
+      --remote            admettre un serveur sur une autre machine : le texte y part
+                          en clair
       --lists <fichier>   listes existantes à compléter
       --lang <code>       langue des messages et des remplaçants
   -v, --verbose           afficher chaque valeur trouvée et sa confiance
@@ -38,17 +42,9 @@ fn read(path: &str) -> Result<String, String> {
     Ok(caviar::ui::decode(&bytes))
 }
 
-/// À côté du programme (usage portable), sinon dans le profil local.
-fn default_gliner() -> PathBuf {
-    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("gliner")));
-    match beside {
-        Some(d) if d.join("model.onnx").exists() => d,
-        _ => PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Caviar").join("gliner"),
-    }
-}
-
 fn run() -> Result<(), String> {
     let (mut ollama, mut url) = (None::<String>, DEFAULT_URL.to_owned());
+    let (mut api, mut remote) = (Api::Ollama, false);
     let (mut gliner, mut threshold, mut threads, mut verbose) = (None, DEFAULT_THRESHOLD, 0, false);
     let (mut lists_file, mut file) = (None, None);
     let mut args = std::env::args().skip(1).peekable();
@@ -65,12 +61,18 @@ fn run() -> Result<(), String> {
                 println!("{}", help());
                 return Ok(());
             }
-            "--gliner" => gliner = Some(PathBuf::from(value()?)),
+            "--gliner" => gliner = Some(model_dir(PathBuf::from(value()?))),
             "--threshold" => {
                 threshold = value()?.parse().ok().filter(|t| (0.0..=1.0).contains(t)).ok_or_else(|| tr("seuil invalide : de 0 à 1").to_owned())?
             }
             "--threads" => threads = value()?.parse().map_err(|_| tr("nombre de cœurs invalide").to_owned())?,
             "-v" | "--verbose" => verbose = true,
+            "--openai" => {
+                api = Api::OpenAi;
+                ollama.get_or_insert_with(String::new);
+            }
+            "--model" => ollama = Some(value()?),
+            "--remote" => remote = true,
             "--url" => url = value()?,
             "--lists" => lists_file = Some(value()?),
             "--lang" => drop(lang::set(&value()?)),
@@ -95,7 +97,7 @@ fn run() -> Result<(), String> {
         }
     };
     let found = match ollama {
-        Some(model) => Finder::new(&url, &model)?.find(&text)?,
+        Some(model) => Finder::new(&url, &model, api, remote)?.find(&text)?,
         None => Gliner::new(&gliner.unwrap_or_else(default_gliner), threshold, threads)?.find(&text)?,
     };
     if verbose {

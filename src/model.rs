@@ -39,6 +39,8 @@ pub struct Settings {
     pub lock_after: u32,
     pub exclusions: Vec<String>,
     pub ignore: Ignore,
+    pub ai: AiSettings,
+    pub gateway: GatewaySettings,
 }
 
 impl Default for Settings {
@@ -58,7 +60,103 @@ impl Default for Settings {
             lock_after: 15,
             exclusions: vec!["localhost".into()],
             ignore: Ignore::default(),
+            ai: AiSettings::default(),
+            gateway: GatewaySettings::default(),
         }
+    }
+}
+
+/// Moteur de l'analyse par IA.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum AiEngine {
+    /// GLiNER sur le processeur, sans serveur.
+    #[default]
+    Gliner,
+    /// Serveur Ollama, sur cette machine ou sur le réseau.
+    Ollama,
+    /// Serveur au format OpenAI (LM Studio, vLLM, llama.cpp…).
+    OpenAi,
+}
+
+/// « Analyse IA » : texte de Caviar et requêtes de la passerelle analysés par un modèle.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiSettings {
+    pub analysis: bool,
+    pub engine: AiEngine,
+    /// Dossier du modèle GLiNER ; vide : emplacement par défaut.
+    pub gliner_dir: String,
+    pub threshold: f32,
+    /// Adresse du serveur (Ollama ou format OpenAI).
+    pub url: String,
+    pub model: String,
+}
+
+impl Default for AiSettings {
+    fn default() -> Self {
+        Self {
+            analysis: false,
+            engine: AiEngine::Gliner,
+            gliner_dir: String::new(),
+            threshold: 0.25,
+            url: "http://127.0.0.1:11434".into(),
+            model: "qwen2.5:7b-instruct".into(),
+        }
+    }
+}
+
+impl AiSettings {
+    /// Vrai si le texte part vers une autre machine, en clair.
+    pub fn is_remote(&self) -> bool {
+        self.engine != AiEngine::Gliner && !is_local_url(&self.url)
+    }
+
+    /// Options de caviar-ia correspondantes.
+    pub fn args(&self) -> Vec<String> {
+        let mut a: Vec<String> = vec![];
+        match self.engine {
+            AiEngine::Gliner => {
+                if !self.gliner_dir.trim().is_empty() {
+                    a.extend(["--gliner".into(), self.gliner_dir.trim().into()]);
+                }
+                a.extend(["--threshold".into(), format!("{:.2}", self.threshold)]);
+            }
+            AiEngine::Ollama | AiEngine::OpenAi => {
+                let api = if self.engine == AiEngine::Ollama { "--ollama" } else { "--openai" };
+                a.extend([api.into(), "--model".into(), self.model.trim().into(), "--url".into(), self.url.trim().into()]);
+                if self.is_remote() {
+                    a.push("--remote".into());
+                }
+            }
+        }
+        a
+    }
+}
+
+/// http://127.0.0.1:<port> ou http://[::1]:<port> : le seul cas sans réseau.
+pub fn is_local_url(url: &str) -> bool {
+    let host = url.trim().trim_end_matches('/').strip_prefix("http://").unwrap_or("");
+    let host = host.split('/').next().unwrap_or("");
+    let name = host.rsplit_once(':').filter(|(_, p)| p.parse::<u16>().is_ok()).map_or("", |(h, _)| h);
+    matches!(name, "127.0.0.1" | "[::1]")
+}
+
+/// « Passerelle IA » : proxy local entre les outils d'IA et leurs fournisseurs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GatewaySettings {
+    /// Vrai : requêtes anonymisées, réponses restaurées. Faux : tout passe tel quel.
+    pub enabled: bool,
+    pub port: u16,
+    /// Remplacer aussi les éléments « à vérifier ».
+    pub strict: bool,
+    /// Laisser passer images et fichiers, sans les examiner.
+    pub allow_binary: bool,
+}
+
+impl Default for GatewaySettings {
+    fn default() -> Self {
+        Self { enabled: false, port: 8484, strict: false, allow_binary: false }
     }
 }
 

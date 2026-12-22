@@ -6,7 +6,7 @@ use crate::engine::detectors::{self, Detector};
 use crate::engine::validate::Check;
 use crate::lang::{self, tr};
 use crate::trf;
-use crate::model::{now, Protection, Tone, Unlocked, Workspace};
+use crate::model::{now, AiEngine, Protection, Tone, Unlocked, Workspace};
 use eframe::egui::{self, Context, Id, Key, RichText, ScrollArea, TextEdit, Ui};
 use zeroize::Zeroize;
 
@@ -26,6 +26,8 @@ pub enum Modal {
     DeleteWorkspace,
     ForgetMapping,
     ExportLists,
+    /// Configuration des outils d'IA pour la passerelle ; `message` : résultat du dernier clic.
+    Tools { message: String, error: bool },
     Detector { index: Option<usize>, name: String, pattern: String, token: String, sample: String, builtin: bool },
 }
 
@@ -113,7 +115,7 @@ impl App {
     pub(super) fn show_modal(&mut self, ctx: &Context, t: &Theme) {
         let Some(mut modal) = self.modal.take() else { return };
         let width = match modal {
-            Modal::Settings => 540.0,
+            Modal::Settings | Modal::Tools { .. } => 540.0,
             Modal::Detector { .. } => 520.0,
             _ => 340.0,
         };
@@ -361,6 +363,7 @@ impl App {
                 }
             }
             Modal::Settings => return self.settings_modal(ui, t),
+            Modal::Tools { message, error } => return self.tools_modal(ui, t, message, error),
         }
         Next::Stay
     }
@@ -421,6 +424,8 @@ impl App {
                 self.job.touch();
             }
 
+            self.ai_sections(ui, t, &mut next);
+
             section(ui, t, tr("Coffre"));
             let name = shown_name(&self.workspaces[self.active]).to_owned();
             let mut r = self.workspaces[self.active].remember;
@@ -475,6 +480,158 @@ impl App {
             if before != self.settings.exclusions.len() {
                 self.touch_save();
             }
+        }
+        next
+    }
+
+    /// Réglages « Analyse IA » et « Passerelle IA ».
+    fn ai_sections(&mut self, ui: &mut Ui, t: &Theme, next: &mut Next) {
+        let note = |ui: &mut Ui, text: &str, color| {
+            ui.label(RichText::new(text).color(color).size(12.0));
+        };
+        section(ui, t, tr("Analyse IA"));
+        if self.ai.program.is_none() {
+            note(ui, tr("caviar-ia.exe absent : à placer à côté de Caviar.exe"), t.warn);
+        }
+        let ai = &mut self.settings.ai;
+        if switch(ui, t, &mut ai.analysis, tr("Analyser le texte après chaque changement, et les requêtes de la passerelle")) {
+            self.ai.analyzed = 0;
+        }
+        let ai = &mut self.settings.ai;
+        ui.horizontal(|ui| {
+            ui.label(tr("Modèle"));
+            segmented(ui, t, &mut ai.engine, &[(AiEngine::Gliner, "GLiNER"), (AiEngine::Ollama, "Ollama"), (AiEngine::OpenAi, tr("Format OpenAI"))]);
+        });
+        match ai.engine {
+            AiEngine::Gliner => {
+                note(ui, tr("Sur le processeur de ce poste, sans serveur ni carte graphique."), t.muted);
+                ui.horizontal(|ui| {
+                    ui.label(tr("Dossier"));
+                    field(ui, &mut ai.gliner_dir, tr("par défaut : %LOCALAPPDATA%\\Caviar\\gliner"), ui.available_width() - 40.0);
+                    if small_icon(ui, t, icon::OPEN, tr("Choisir le dossier du modèle")).clicked() {
+                        if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                            ai.gliner_dir = d.display().to_string();
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(tr("Confiance minimale"));
+                    ui.add(egui::Slider::new(&mut ai.threshold, 0.05..=0.9).step_by(0.05).fixed_decimals(2));
+                });
+            }
+            AiEngine::Ollama | AiEngine::OpenAi => {
+                let hint = if ai.engine == AiEngine::Ollama { "http://127.0.0.1:11434" } else { "http://127.0.0.1:1234/v1" };
+                egui::Grid::new("ai-server").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                    ui.label(tr("Adresse"));
+                    field(ui, &mut ai.url, hint, 330.0);
+                    ui.end_row();
+                    ui.label(tr("Modèle"));
+                    field(ui, &mut ai.model, "qwen2.5:7b-instruct", 330.0);
+                    ui.end_row();
+                });
+                if ai.is_remote() {
+                    note(ui, tr("Autre machine : le texte d'origine y part en clair, avant toute anonymisation. À réserver à un serveur de confiance."), t.warn);
+                }
+            }
+        }
+
+        section(ui, t, tr("Passerelle IA"));
+        match &self.gateway.program {
+            None => note(ui, tr("caviar-proxy.exe absent : à placer à côté de Caviar.exe"), t.warn),
+            Some(_) => {
+                let color = if self.gateway.error { t.warn } else { t.muted };
+                note(ui, &self.gateway.status, color);
+            }
+        }
+        let g = &mut self.settings.gateway;
+        switch(ui, t, &mut g.enabled, tr("Anonymiser les requêtes et restaurer les réponses (sinon tout passe tel quel)"));
+        switch(ui, t, &mut g.strict, tr("Remplacer aussi les éléments « à vérifier »"));
+        switch(ui, t, &mut g.allow_binary, tr("Laisser passer images et fichiers, sans les examiner"));
+        let stopped = self.gateway.stopped;
+        let restart = ui.horizontal(|ui| {
+            ui.label(tr("Port sur 127.0.0.1"));
+            ui.add(egui::DragValue::new(&mut g.port).range(1024..=65535).speed(1.0));
+            stopped && ui.button(tr("Relancer")).clicked()
+        });
+        if restart.inner {
+            self.restart_gateway();
+        }
+        if ui.button(tr("Configurer les outils (Claude Code, Codex…)…")).clicked() {
+            *next = Next::Open(Modal::Tools { message: String::new(), error: false });
+        }
+    }
+
+    fn tools_modal(&mut self, ui: &mut Ui, t: &Theme, message: &mut String, error: &mut bool) -> Next {
+        let mut next = Next::Stay;
+        let port = self.settings.gateway.port;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr("Configurer les outils")).family(bold()).size(15.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if small_icon(ui, t, icon::CLOSE, tr("Fermer")).clicked() {
+                    next = Next::Open(Modal::Settings);
+                }
+            });
+        });
+        let muted = |ui: &mut Ui, text: &str| {
+            ui.label(RichText::new(text).color(t.muted).size(12.0));
+        };
+        muted(ui, &trf!("Les outils envoient leurs requêtes à {url} au lieu du fournisseur. Caviar fermé, ils ne le joignent plus.", url = crate::tools::base_url(port)));
+        let mut copy = None;
+
+        section(ui, t, "Claude Code");
+        let path = crate::tools::claude_settings();
+        muted(ui, &path.display().to_string());
+        let state = crate::tools::claude_state(&path, port);
+        let (text, color) = match &state {
+            Ok(crate::tools::ClaudeState::Gateway) => (tr("Passe par la passerelle.").to_owned(), t.text),
+            Ok(crate::tools::ClaudeState::Direct) => (tr("Va directement chez Anthropic.").to_owned(), t.muted),
+            Ok(crate::tools::ClaudeState::Other(u)) => (trf!("Passe par une autre adresse : {url}", url = u), t.warn),
+            Err(e) => (e.clone(), t.warn),
+        };
+        ui.label(RichText::new(text).color(color));
+        ui.horizontal(|ui| {
+            let ours = matches!(state, Ok(crate::tools::ClaudeState::Gateway));
+            let result = if !ours && ui.button(tr("Configurer pour tout le compte")).clicked() {
+                Some(crate::tools::claude_apply(&path, port).map(|_| tr("Fait. Nouvelles sessions de Claude Code seulement : redémarrer celles déjà ouvertes.")))
+            } else if ours && ui.button(tr("Retirer")).clicked() {
+                Some(crate::tools::claude_remove(&path, port).map(|_| tr("Retiré. Nouvelles sessions de Claude Code seulement.")))
+            } else {
+                None
+            };
+            if let Some(r) = result {
+                (*message, *error) = match r {
+                    Ok(m) => (m.to_owned(), false),
+                    Err(e) => (e, true),
+                };
+            }
+            if ui.button(tr("Copier le réglage d'un projet")).on_hover_text(tr("À mettre dans .claude\\settings.local.json du projet : seul ce projet passe par la passerelle")).clicked() {
+                copy = Some(crate::tools::claude_snippet(port));
+            }
+        });
+        muted(ui, tr("Pour tout le compte, chaque session passe par Caviar, y compris celle qui sert à le configurer : garder Caviar ouvert, ou retirer le réglage avant de le fermer."));
+
+        section(ui, t, "Codex");
+        muted(ui, tr("À ajouter à %USERPROFILE%\\.codex\\config.toml :"));
+        let mut snippet = crate::tools::codex_snippet(port);
+        ui.add(TextEdit::multiline(&mut snippet).font(egui::TextStyle::Monospace).desired_rows(6).desired_width(f32::INFINITY).interactive(false));
+        if ui.button(tr("Copier")).clicked() {
+            copy = Some(crate::tools::codex_snippet(port));
+        }
+
+        section(ui, t, tr("Autres outils"));
+        muted(ui, tr("La plupart des outils lisent ces variables d'environnement :"));
+        let mut snippet = crate::tools::env_snippet(port);
+        ui.add(TextEdit::multiline(&mut snippet).font(egui::TextStyle::Monospace).desired_rows(2).desired_width(f32::INFINITY).interactive(false));
+        if ui.button(tr("Copier")).clicked() {
+            copy = Some(crate::tools::env_snippet(port));
+        }
+
+        if let Some(text) = copy {
+            self.copy(&text, Some(tr("Copié")));
+        }
+        if !message.is_empty() {
+            ui.add_space(8.0);
+            ui.label(RichText::new(message.as_str()).color(if *error { t.warn } else { t.text }));
         }
         next
     }

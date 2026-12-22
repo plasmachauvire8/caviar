@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 caviar = { path = ".." }
+caviar-ia = { path = "../ia" }
 serde_json = { version = "1", features = ["preserve_order"] }
 tiny_http = "0.12"
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }

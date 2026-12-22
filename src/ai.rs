@@ -16,9 +16,10 @@ pub fn program() -> Option<PathBuf> {
 }
 
 /// Lance l'analyse et rend les mots-clés proposés (valeur, remplaçant suggéré).
-/// `lang` vide : celle de Windows, comme Caviar.
-pub fn run(program: &Path, text: &str, lang: &str) -> Result<Vec<Keyword>, String> {
+/// `lang` vide : celle de Windows, comme Caviar. `args` : moteur et modèle choisis.
+pub fn run(program: &Path, text: &str, lang: &str, args: &[String]) -> Result<Vec<Keyword>, String> {
     let mut cmd = Command::new(program);
+    cmd.args(args);
     if !lang.is_empty() {
         cmd.args(["--lang", lang]);
     }

@@ -5,13 +5,19 @@ pub mod body;
 mod stream;
 
 use body::Rules;
-use caviar::engine::Mapping;
+use caviar::engine::{Keyword, Mapping};
+use caviar::gateway::Control;
 use caviar::lang::tr;
+use caviar::model::AiSettings;
 use caviar::{trf, vault};
+use caviar_ia::Engine;
 use serde_json::{json, Value};
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use tiny_http::{Header, Method, Request, Response, Server};
 use ureq::tls::{RootCerts, TlsConfig};
 use ureq::Agent;
@@ -19,19 +25,87 @@ use ureq::Agent;
 const BODY_LIMIT: u64 = 50 * 1024 * 1024;
 const ANTHROPIC: &str = "https://api.anthropic.com";
 const OPENAI: &str = "https://api.openai.com";
+/// Codex connecté par un compte ChatGPT.
+const CHATGPT: &str = "https://chatgpt.com";
 
 /// En-têtes propres à une connexion, recalculés de chaque côté.
 const HOP: &[&str] =
     &["accept-encoding", "connection", "content-encoding", "content-length", "expect", "host", "keep-alive", "transfer-encoding"];
 
-pub struct Proxy {
+/// Noms que l'analyse par IA repère mais qui n'identifient personne : les remplacer ne
+/// ferait que gêner le modèle.
+const AI_IGNORED: &[&str] = &[
+    "claude", "claude code", "anthropic", "openai", "codex", "chatgpt", "gpt", "github", "gitlab", "microsoft", "windows", "linux",
+    "macos", "google", "powershell", "bash", "git", "python", "rust", "node", "npm",
+];
+
+/// Réglages en vigueur, remplacés d'un bloc quand Caviar en envoie de nouveaux.
+pub struct Config {
     pub rules: Rules,
+    /// Faux : tout passe tel quel, sans anonymisation ni restauration.
+    pub anonymize: bool,
+    pub allow_binary: bool,
+    /// Analyse de chaque requête par un modèle, en plus des règles.
+    pub ai: Option<AiSettings>,
+    /// Faux : Caviar n'a pas encore donné ses listes (coffre fermé) ; tout est refusé.
+    pub ready: bool,
+}
+
+impl Config {
+    pub fn new(rules: Rules, allow_binary: bool) -> Self {
+        Self { rules, anonymize: true, allow_binary, ai: None, ready: true }
+    }
+
+    /// Réglages reçus de Caviar.
+    pub fn from_control(c: Control) -> Self {
+        let rules = Rules {
+            keywords: c.keywords,
+            detectors: caviar::engine::detectors::merge(&c.detectors),
+            exclusions: c.exclusions.iter().map(|e| e.to_lowercase()).collect(),
+            options: caviar::engine::Options { note: false, ..c.options },
+        };
+        Self { rules, anonymize: c.anonymize, allow_binary: c.allow_binary, ai: c.ai, ready: c.ready }
+    }
+}
+
+/// Modèle chargé, textes déjà analysés et noms trouvés, gardés d'une requête à l'autre :
+/// un outil renvoie toute la conversation à chaque tour, seul le nouveau est analysé.
+#[derive(Default)]
+struct AiState {
+    settings: Option<AiSettings>,
+    engine: Option<Engine>,
+    seen: HashSet<u64>,
+    keywords: Vec<Keyword>,
+}
+
+pub struct Proxy {
+    config: RwLock<Arc<Config>>,
     pub mapping: Mutex<Mapping>,
     /// Correspondances gardées d'un lancement à l'autre, chiffrées pour le compte Windows.
     pub mapping_file: Option<PathBuf>,
     /// Remplace le fournisseur déduit de la requête (autre service, modèle local…).
     pub upstream: Option<String>,
-    pub allow_binary: bool,
+    ai: Mutex<AiState>,
+}
+
+impl Proxy {
+    pub fn new(config: Config, upstream: Option<String>) -> Self {
+        Self {
+            config: RwLock::new(Arc::new(config)),
+            mapping: Mutex::default(),
+            mapping_file: None,
+            upstream,
+            ai: Mutex::default(),
+        }
+    }
+
+    pub fn set_config(&self, config: Config) {
+        *self.config.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(config);
+    }
+
+    pub fn config(&self) -> Arc<Config> {
+        self.config.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
 }
 
 /// En clair seulement vers cette machine.
@@ -89,11 +163,17 @@ impl Proxy {
         let url = request.url().to_owned();
         let path = url.split('?').next().unwrap_or("");
         let method = request.method().clone();
+        let config = self.config();
+        if !config.ready {
+            return refuse(request, 503, tr("passerelle pas prête : ouvrir le coffre de Caviar"));
+        }
         let default = match (&method, path) {
             (Method::Post, "/v1/messages" | "/v1/messages/count_tokens") => ANTHROPIC,
-            (Method::Post, "/v1/chat/completions") => OPENAI,
+            (Method::Post, "/v1/chat/completions" | "/v1/responses") => OPENAI,
             (Method::Get, "/v1/models") if header(&request, "anthropic-version").is_some() => ANTHROPIC,
             (Method::Get, "/v1/models") => OPENAI,
+            (Method::Post, "/backend-api/codex/responses") => CHATGPT,
+            (Method::Get, p) if p.starts_with("/backend-api/codex/") => CHATGPT,
             // Ce qui n'est pas compris n'est pas transmis : rien ne part en clair par mégarde.
             _ => return refuse(request, 404, &trf!("adresse non prise en charge : {path}", path = path)),
         };
@@ -106,12 +186,18 @@ impl Proxy {
         if raw.len() as u64 > BODY_LIMIT {
             return refuse(request, 413, tr("plus de 50 Mo"));
         }
-        if method == Method::Post {
-            raw = match self.anonymize(&raw, path) {
-                Ok(b) => b,
+        // Passerelle coupée : rien n'est lu ni modifié, à l'aller comme au retour.
+        let rules = match config.anonymize {
+            false => None,
+            true if method == Method::Post => match self.anonymize(&config, &raw, path) {
+                Ok((b, rules)) => {
+                    raw = b;
+                    Some(rules)
+                }
                 Err((status, e)) => return refuse(request, status, &e),
-            };
-        }
+            },
+            true => Some(Arc::new(config.rules.clone())),
+        };
 
         let mut forward = ureq::http::Request::builder().method(method.as_str()).uri(&target);
         for h in request.headers() {
@@ -129,25 +215,78 @@ impl Proxy {
             Ok(Err(e)) => return refuse(request, 502, &trf!("fournisseur injoignable : {e}", e = e)),
             Err(e) => return refuse(request, 400, &e.to_string()),
         };
-        self.answer(request, response);
+        self.answer(request, response, rules.as_deref());
     }
 
-    fn anonymize(&self, raw: &[u8], path: &str) -> Result<Vec<u8>, (u16, String)> {
+    /// Rend la requête anonymisée et les règles appliquées, qui serviront au retour.
+    fn anonymize(&self, config: &Config, raw: &[u8], path: &str) -> Result<(Vec<u8>, Arc<Rules>), (u16, String)> {
         let mut body: Value = serde_json::from_slice(raw)
             .ok()
             .filter(Value::is_object)
             .ok_or_else(|| (400, tr("requête illisible : rien n'est transmis").to_owned()))?;
+        let (found, added) = self.analyze(config, &body)?;
+        let rules = match found.is_empty() {
+            true => Cow::Borrowed(&config.rules),
+            false => {
+                let mut r = config.rules.clone();
+                r.keywords.extend(found);
+                Cow::Owned(r)
+            }
+        };
         let mut map = self.mapping.lock().unwrap_or_else(PoisonError::into_inner);
-        let n = self.rules.anonymize(&mut body, &mut map, self.allow_binary).map_err(|e| (400, e))?;
+        let n = rules.anonymize(&mut body, &mut map, config.allow_binary).map_err(|e| (400, e))?;
         if let Some(p) = &self.mapping_file {
             vault::save_mapping(p, &map).map_err(|e| (500, e))?;
         }
         // Ni contenu ni valeurs dans le journal.
-        eprintln!("{path} : {}", caviar::lang::count(n, "remplacement", "remplacements"));
-        Ok(body.to_string().into_bytes())
+        let mut line = format!("{path} : {}", caviar::lang::count(n, "remplacement", "remplacements"));
+        if added > 0 {
+            line += &format!(", {}", caviar::lang::count(added, "nom trouvé par l'IA", "noms trouvés par l'IA"));
+        }
+        eprintln!("{line}");
+        Ok((body.to_string().into_bytes(), Arc::new(rules.into_owned())))
     }
 
-    fn answer(&self, request: Request, response: ureq::http::Response<ureq::Body>) {
+    /// Analyse par IA des textes encore jamais vus. Rend tous les noms trouvés depuis le
+    /// lancement, et combien sont nouveaux. Un échec arrête la requête : partielle,
+    /// l'analyse passerait pour complète.
+    fn analyze(&self, config: &Config, body: &Value) -> Result<(Vec<Keyword>, usize), (u16, String)> {
+        let Some(settings) = &config.ai else { return Ok((vec![], 0)) };
+        let mut state = self.ai.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.settings.as_ref() != Some(settings) {
+            *state = AiState { settings: Some(settings.clone()), keywords: std::mem::take(&mut state.keywords), ..Default::default() };
+        }
+        let AiState { engine, seen, keywords, .. } = &mut *state;
+        let failed = |e: String| (503, trf!("analyse par IA impossible : {e}", e = e));
+        let mut added = 0;
+        for text in body::texts(body) {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            text.hash(&mut h);
+            let h = h.finish();
+            if seen.contains(&h) || text.trim().chars().count() < 3 {
+                continue;
+            }
+            if engine.is_none() {
+                *engine = Some(Engine::new(settings).map_err(failed)?);
+            }
+            let found = engine.as_mut().expect("moteur chargé").find(&text).map_err(failed)?;
+            let low = |v: &str| v.to_lowercase();
+            let found: Vec<_> = found
+                .into_iter()
+                .filter(|f| !AI_IGNORED.contains(&low(&f.value).as_str()) && !config.rules.exclusions.contains(&low(&f.value)))
+                .filter(|f| !config.rules.keywords.iter().any(|k| low(&k.find) == low(&f.value)))
+                .collect();
+            // Les règles de Caviar d'abord : un remplaçant ne doit pas en doubler un autre.
+            let mut all: Vec<Keyword> = config.rules.keywords.iter().chain(keywords.iter()).cloned().collect();
+            let before = all.len();
+            added += caviar_ia::add_keywords(&found, &text, &mut all);
+            keywords.extend(all.drain(before..));
+            seen.insert(h);
+        }
+        Ok((keywords.clone(), added))
+    }
+
+    fn answer(&self, request: Request, response: ureq::http::Response<ureq::Body>, rules: Option<&Rules>) {
         let status = response.status().as_u16();
         let headers: Vec<(String, String)> = response
             .headers()
@@ -162,7 +301,11 @@ impl Proxy {
 
         if streamed {
             let reader = BufReader::new(body.into_with_config().limit(u64::MAX).reader());
-            if let Err(e) = self.stream(request.into_writer(), status, &headers, reader, &map) {
+            let done = match rules {
+                Some(rules) => stream_restored(request.into_writer(), status, &headers, reader, rules, &map),
+                None => stream_raw(request.into_writer(), status, &headers, reader),
+            };
+            if let Err(e) = done {
                 eprintln!("caviar-proxy : {}", trf!("flux interrompu : {e}", e = e));
             }
             return;
@@ -171,12 +314,13 @@ impl Proxy {
         if let Err(e) = body.into_with_config().limit(BODY_LIMIT).reader().read_to_end(&mut raw) {
             return refuse(request, 502, &trf!("fournisseur injoignable : {e}", e = e));
         }
-        let raw = match serde_json::from_slice::<Value>(&raw) {
-            Ok(mut v) => {
-                self.rules.restore(&mut v, &map);
+        let raw = match (rules, serde_json::from_slice::<Value>(&raw)) {
+            (None, _) => raw,
+            (Some(rules), Ok(mut v)) => {
+                rules.restore(&mut v, &map);
                 v.to_string().into_bytes()
             }
-            Err(_) => self.rules.restore_text(&String::from_utf8_lossy(&raw), &map).into_bytes(),
+            (Some(rules), Err(_)) => rules.restore_text(&String::from_utf8_lossy(&raw), &map).into_bytes(),
         };
         let mut out = Response::from_data(raw).with_status_code(status);
         for (n, v) in headers {
@@ -186,47 +330,70 @@ impl Proxy {
         }
         let _ = request.respond(out);
     }
+}
 
-    /// Écrit la réponse par morceaux, envoyés dès qu'ils sont prêts.
-    fn stream(
-        &self,
-        mut w: Box<dyn Write + Send>,
-        status: u16,
-        headers: &[(String, String)],
-        reader: impl BufRead,
-        map: &Mapping,
-    ) -> std::io::Result<()> {
-        write!(w, "HTTP/1.1 {status} OK\r\nTransfer-Encoding: chunked\r\n")?;
-        for (n, v) in headers {
-            write!(w, "{n}: {v}\r\n")?;
-        }
-        w.write_all(b"\r\n")?;
-        w.flush()?;
-        let mut restorer = stream::Restorer::new(&self.rules, map);
-        let (mut name, mut data) = (None::<String>, String::new());
-        let send = |w: &mut Box<dyn Write + Send>, out: String| -> std::io::Result<()> {
-            if out.is_empty() {
-                return Ok(()); // un morceau vide terminerait la réponse
-            }
-            write!(w, "{:x}\r\n{out}\r\n", out.len())?;
-            w.flush()
-        };
-        for line in reader.lines() {
-            let line = line?;
-            if let Some(v) = line.strip_prefix("event:") {
-                name = Some(v.trim().to_owned());
-            } else if let Some(v) = line.strip_prefix("data:") {
-                if !data.is_empty() {
-                    data.push('\n');
-                }
-                data.push_str(v.strip_prefix(' ').unwrap_or(v));
-            } else if line.is_empty() && !data.is_empty() {
-                send(&mut w, restorer.event(name.take().as_deref(), &data))?;
-                data.clear();
-            }
-        }
-        send(&mut w, restorer.finish())?;
-        w.write_all(b"0\r\n\r\n")?;
-        w.flush()
+fn stream_head(w: &mut Box<dyn Write + Send>, status: u16, headers: &[(String, String)]) -> std::io::Result<()> {
+    write!(w, "HTTP/1.1 {status} OK\r\nTransfer-Encoding: chunked\r\n")?;
+    for (n, v) in headers {
+        write!(w, "{n}: {v}\r\n")?;
     }
+    w.write_all(b"\r\n")?;
+    w.flush()
+}
+
+fn send_chunk(w: &mut Box<dyn Write + Send>, out: &[u8]) -> std::io::Result<()> {
+    if out.is_empty() {
+        return Ok(()); // un morceau vide terminerait la réponse
+    }
+    write!(w, "{:x}\r\n", out.len())?;
+    w.write_all(out)?;
+    w.write_all(b"\r\n")?;
+    w.flush()
+}
+
+/// Passerelle coupée : le flux est recopié tel quel, morceau par morceau.
+fn stream_raw(mut w: Box<dyn Write + Send>, status: u16, headers: &[(String, String)], mut reader: impl BufRead) -> std::io::Result<()> {
+    stream_head(&mut w, status, headers)?;
+    loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            break;
+        }
+        let n = buf.len();
+        send_chunk(&mut w, buf)?;
+        reader.consume(n);
+    }
+    w.write_all(b"0\r\n\r\n")?;
+    w.flush()
+}
+
+/// Écrit la réponse restaurée par morceaux, envoyés dès qu'ils sont prêts.
+fn stream_restored(
+    mut w: Box<dyn Write + Send>,
+    status: u16,
+    headers: &[(String, String)],
+    reader: impl BufRead,
+    rules: &Rules,
+    map: &Mapping,
+) -> std::io::Result<()> {
+    stream_head(&mut w, status, headers)?;
+    let mut restorer = stream::Restorer::new(rules, map);
+    let (mut name, mut data) = (None::<String>, String::new());
+    for line in reader.lines() {
+        let line = line?;
+        if let Some(v) = line.strip_prefix("event:") {
+            name = Some(v.trim().to_owned());
+        } else if let Some(v) = line.strip_prefix("data:") {
+            if !data.is_empty() {
+                data.push('\n');
+            }
+            data.push_str(v.strip_prefix(' ').unwrap_or(v));
+        } else if line.is_empty() && !data.is_empty() {
+            send_chunk(&mut w, restorer.event(name.take().as_deref(), &data).as_bytes())?;
+            data.clear();
+        }
+    }
+    send_chunk(&mut w, restorer.finish().as_bytes())?;
+    w.write_all(b"0\r\n\r\n")?;
+    w.flush()
 }

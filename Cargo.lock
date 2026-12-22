@@ -568,6 +568,7 @@ name = "caviar-proxy"
 version = "0.1.0"
 dependencies = [
  "caviar",
+ "caviar-ia",
  "serde_json",
  "tiny_http",
  "ureq",

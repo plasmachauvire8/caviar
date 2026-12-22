@@ -9,12 +9,14 @@ use std::collections::HashSet;
 /// Champs de structure, transmis tels quels. Sans effet dans les arguments d'un outil,
 /// où les mêmes noms peuvent porter des données (`{"name": "marie"}`).
 const KEPT: &[&str] = &[
-    "anthropic_version", "cache_control", "call_id", "id", "media_type", "model", "name", "object", "role", "service_tier",
-    "signature", "stop_reason", "finish_reason", "stream", "stream_options", "thinking", "tool_call_id", "tool_choice",
-    "tool_use_id", "type",
+    "anthropic_version", "cache_control", "call_id", "effort", "encrypted_content", "finish_reason", "id", "include", "item_id",
+    "media_type", "model", "name", "object", "previous_response_id", "prompt_cache_key", "role", "service_tier", "signature",
+    "status", "stop_reason", "stream", "stream_options", "thinking", "tool_call_id", "tool_choice", "tool_use_id", "truncation",
+    "type", "verbosity",
 ];
 
 /// Règles de remplacement, communes à toutes les requêtes.
+#[derive(Clone)]
 pub struct Rules {
     pub keywords: Vec<Keyword>,
     pub detectors: Vec<Detector>,
@@ -62,6 +64,19 @@ impl Rules {
     }
 }
 
+/// Textes d'une requête à soumettre à l'analyse par IA : ceux que l'anonymisation
+/// traitera, sauf les définitions d'outils, longues, identiques d'une requête à l'autre et
+/// sans donnée personnelle.
+pub fn texts(body: &Value) -> Vec<String> {
+    let mut copy = body.clone();
+    if let Some(o) = copy.as_object_mut() {
+        o.remove("tools");
+    }
+    let mut out = vec![];
+    let _ = walk(&mut copy, false, true, &mut |s| out.push(std::mem::take(s)));
+    out
+}
+
 /// Contenu que le moteur ne sait pas lire.
 fn is_binary(o: &serde_json::Map<String, Value>) -> bool {
     match o.get("type").and_then(Value::as_str) {
@@ -87,7 +102,7 @@ fn walk(v: &mut Value, data: bool, allow_binary: bool, f: &mut dyn FnMut(&mut St
             if !data {
                 // La réflexion du modèle est signée : la modifier la ferait refuser au tour
                 // suivant. Elle ne contient que les valeurs de remplacement.
-                if matches!(o.get("type").and_then(Value::as_str), Some("thinking" | "redacted_thinking")) {
+                if matches!(o.get("type").and_then(Value::as_str), Some("thinking" | "redacted_thinking" | "reasoning")) {
                     return Ok(());
                 }
                 if is_binary(o) {

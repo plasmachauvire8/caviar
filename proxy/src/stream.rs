@@ -81,6 +81,9 @@ impl<'a> Restorer<'a> {
             self.openai(&mut v);
             return event(name, &v.to_string());
         }
+        if v["type"].as_str().is_some_and(|t| t.starts_with("response.")) {
+            return self.responses(name, v);
+        }
         let index = v["index"].as_u64().unwrap_or(0);
         match v["type"].as_str() {
             Some("content_block_delta") => match v["delta"]["type"].as_str() {
@@ -149,6 +152,56 @@ impl<'a> Restorer<'a> {
                 c["delta"]["tool_calls"] = calls.into();
             }
         }
+    }
+
+    /// API Responses (Codex) : textes et arguments par élément de la sortie.
+    fn responses(&mut self, name: Option<&str>, mut v: Value) -> String {
+        let output = v["output_index"].as_u64().unwrap_or(0);
+        let slot = output * 1000 + v["content_index"].as_u64().unwrap_or(0);
+        let mut out = String::new();
+        match v["type"].as_str().unwrap_or("") {
+            "response.output_text.delta" => {
+                let ready = self.push(slot, v["delta"].as_str().unwrap_or(""));
+                if ready.is_empty() {
+                    return out;
+                }
+                v["delta"] = ready.into();
+                return event(name, &v.to_string());
+            }
+            "response.output_text.done" => {
+                if let Some(rest) = self.rest(slot) {
+                    let mut d = v.clone();
+                    d["type"] = "response.output_text.delta".into();
+                    d["delta"] = rest.into();
+                    if let Some(o) = d.as_object_mut() {
+                        o.remove("text");
+                    }
+                    out += &event(Some("response.output_text.delta"), &d.to_string());
+                }
+            }
+            "response.function_call_arguments.delta" => {
+                let piece = v["delta"].as_str().unwrap_or("");
+                self.arguments.entry((output, 0)).or_default().push_str(piece);
+                return out;
+            }
+            "response.function_call_arguments.done" => {
+                let all = self.arguments.remove(&(output, 0)).unwrap_or_default();
+                let mut d = v.clone();
+                d["type"] = "response.function_call_arguments.delta".into();
+                d["delta"] = self.rules.restore_arguments(&all, self.map).into();
+                if let Some(o) = d.as_object_mut() {
+                    o.remove("arguments");
+                }
+                out += &event(Some("response.function_call_arguments.delta"), &d.to_string());
+                if let Some(a) = v["arguments"].as_str().map(str::to_owned) {
+                    v["arguments"] = self.rules.restore_arguments(&a, self.map).into();
+                }
+                return out + &event(name, &v.to_string());
+            }
+            _ => {}
+        }
+        self.rules.restore(&mut v, self.map);
+        out + &event(name, &v.to_string())
     }
 
     /// Texte encore en attente quand le flux s'arrête sans clore ses blocs.
