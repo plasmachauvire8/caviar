@@ -14,7 +14,7 @@ The AI analysis and the gateway are independent: each works without the other. T
 
 You need Windows 10 or 11, 64-bit. No administrator rights are required.
 
-> **Version 0.6.0 and earlier** contain neither the gateway nor the built-in AI analysis described here (0.6.0 has a separate program, `caviar-ia.exe`). Until a newer version is released, [build Caviar](#build-from-source) to follow parts 2 and 3.
+> Parts 2 and 3 need version 0.7.0 or later. `caviar-ia.exe`, shipped with 0.6.0, is no longer used: the analysis is built into `Caviar.exe`, and into `caviar-cli ia` on the command line.
 
 ### From a release
 

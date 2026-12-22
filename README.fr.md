@@ -19,8 +19,6 @@ La version contient aussi `caviar-cli.exe` (ligne de commande).
 
 **[Installation pas à pas, analyse IA et passerelle IA](docs/INSTALLATION.fr.md)** : premier lancement, modèle, configuration de Claude Code, Codex et des autres outils, dépannage, désinstallation.
 
-La passerelle et l'analyse IA intégrée sont postérieures à la version 0.6.0 : jusqu'à la prochaine, [compiler](#compiler) le programme pour en disposer.
-
 ## Ce qu'il fait
 
 - **Remplacements cohérents et réversibles** : `srv-db01` devient toujours `SRV_01`. La réponse collée à droite retrouve ses vraies valeurs à gauche.

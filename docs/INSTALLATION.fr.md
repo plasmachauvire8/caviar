@@ -14,7 +14,7 @@ L'analyse IA et la passerelle sont indépendantes : l'une fonctionne sans l'autr
 
 Il faut Windows 10 ou 11, 64 bits. Aucun droit d'administrateur n'est nécessaire.
 
-> **Version 0.6.0 et antérieures** : elles ne contiennent ni la passerelle, ni l'analyse IA intégrée décrites ici (la 0.6.0 a un programme séparé, `caviar-ia.exe`). Tant qu'aucune version plus récente n'est publiée, [compiler Caviar](#compiler-depuis-les-sources) pour suivre les parties 2 et 3.
+> Les parties 2 et 3 demandent la version 0.7.0 ou une plus récente. `caviar-ia.exe`, fourni avec la 0.6.0, ne sert plus : l'analyse est intégrée à `Caviar.exe`, et à `caviar-cli ia` en ligne de commande.
 
 ### Avec une version publiée
 

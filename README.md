@@ -19,8 +19,6 @@ The release also holds `caviar-cli.exe` (command line).
 
 **[Step-by-step installation, AI analysis and AI Gateway](docs/INSTALLATION.md)**: first run, model, setup of Claude Code, Codex and other tools, troubleshooting, uninstalling.
 
-The gateway and the built-in AI analysis came after version 0.6.0: until the next release, [build](#build) the program to use them.
-
 ## What it does
 
 - **Consistent, reversible replacements**: `srv-db01` always becomes `SRV_01`. Paste the reply on the right and the real values come back on the left.
