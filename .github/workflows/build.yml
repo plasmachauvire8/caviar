@@ -29,7 +29,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          $version = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages[0].version
+          $version = ((cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages | Where-Object name -eq 'caviar').version
           if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Étiquette $env:GITHUB_REF_NAME, mais Cargo.toml dit $version" }
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item target\release\caviar.exe dist\Caviar.exe
