@@ -95,7 +95,7 @@ $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 caviar-ia report.txt > lists.json
 ```
 
-By default it uses [GLiNER](https://huggingface.co/urchade/gliner_multi-v2.1) (multilingual, Apache 2.0 license), an entity recognition model that runs on the processor: no graphics card, no server, no network. Its folder (`model.onnx`, `tokenizer.json`, `onnxruntime.dll`, about 600 MB) goes next to the program under the name `gliner`, or in `%LOCALAPPDATA%\Caviar\gliner`. The script [`ia/modele/preparer.py`](ia/modele/preparer.py) builds it from Hugging Face. `onnxruntime.dll` needs the Visual C++ redistributable, often already installed.
+By default it uses [GLiNER](https://huggingface.co/urchade/gliner_multi-v2.1) (multilingual, Apache 2.0 license), an entity recognition model that runs on the processor: no graphics card, no server, no network. Its folder (`model.onnx`, `tokenizer.json`, `onnxruntime.dll`, about 600 MB) goes next to the program under the name `gliner`, or in `%LOCALAPPDATA%\Caviar\gliner`. It can be downloaded ready to use: [`caviar-gliner-multi-v2.1.zip`](https://github.com/plasmachauvire8/caviar/releases/download/gliner-multi-v2.1/caviar-gliner-multi-v2.1.zip) (485 MB, SHA-256 `e53c888b33927c6ca0b113f60ae3b2630e2cf0af02f2a3dfe7be8e4d413aa779`), to unzip as is, licenses included. The script [`ia/modele/preparer.py`](ia/modele/preparer.py) rebuilds it identically from Hugging Face. `onnxruntime.dll` needs the Visual C++ redistributable, often already installed.
 
 On a 4-core processor: about 2 s for a short text, loading included, and 20 s for a 100 KB log. A line that differs from another only by numbers (time, PID, port, IP address) is read once.
 
