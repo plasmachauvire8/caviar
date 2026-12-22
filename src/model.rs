@@ -145,7 +145,7 @@ pub struct GatewaySettings {
 
 impl Default for GatewaySettings {
     fn default() -> Self {
-        Self { enabled: false, port: 8484, strict: false, allow_binary: false, messages_only: false, projects: vec![], excluded_projects: vec![] }
+        Self { enabled: false, port: 8484, strict: false, allow_binary: false, messages_only: true, projects: vec![], excluded_projects: vec![] }
     }
 }
 
@@ -607,5 +607,18 @@ impl Workspace {
             k.find.zeroize();
             k.replace.zeroize();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GatewaySettings;
+
+    /// Des réglages enregistrés avant l'option la reçoivent allumée ; un choix fait est gardé.
+    #[test]
+    fn messages_only_is_on_unless_switched_off() {
+        let read = |s: &str| serde_json::from_str::<GatewaySettings>(s).unwrap().messages_only;
+        assert!(read(r#"{ "enabled": true }"#));
+        assert!(!read(r#"{ "messages_only": false }"#));
     }
 }
