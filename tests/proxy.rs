@@ -375,6 +375,39 @@ fn hooks_protect_what_the_model_reads() {
     assert_eq!(hook::closed(&bash, "fermé")["hookSpecificOutput"]["permissionDecision"], "deny");
 }
 
+/// L'application entoure un texte collé de balises à identifiant : la version anonymisée,
+/// recollée, doit passer, même en mode strict où « e8d6 » a l'air d'un nom de machine.
+#[test]
+fn a_pasted_anonymized_message_is_accepted() {
+    let (_url, _seen, proxy) = setup("application/json", echo);
+    proxy.clipboard.store(false, std::sync::atomic::Ordering::Relaxed);
+    let mut rules = proxy.config().rules.clone();
+    rules.options.strict = true;
+    proxy.set_config(Config::new(rules.clone(), false));
+    let send = |p: &str| proxy.hook_answer(&json!({ "hook_event_name": "UserPromptSubmit", "prompt": p }));
+    let pasted = |t: &str| format!("\n\n<pasted_content id=\"e8d6\">\n{t}\n</pasted_content id=\"e8d6\">\n");
+    let after = || exchanges(&proxy).last().unwrap().2.clone();
+
+    let secret = "De : jean@acme.fr\nserveur web-prod7 chez ACME";
+    assert_eq!(send(&pasted(secret))["decision"], "block");
+    let clean = after();
+    assert!(!clean.contains("pasted_content") && !clean.to_lowercase().contains("acme") && !clean.contains("prod7"), "{clean}");
+    assert_eq!(send(&pasted(&clean)), json!({}), "version anonymisée recollée");
+    assert_eq!(send(&pasted(&clean.replace('\n', "\r\n"))), json!({}), "fins de ligne du presse-papiers");
+    assert_eq!(send(&format!("Résume ceci{}", pasted(&clean))), json!({}), "avec un texte tapé");
+
+    // Ce qui entoure un texte accepté reste contrôlé.
+    assert_eq!(send(&format!("Écris à marie@acme.fr{}", pasted(&clean)))["decision"], "block");
+    assert_eq!(send(&pasted(&format!("{clean}\nmarie@acme.fr")))["decision"], "block");
+    // Une fausse balise ne cache rien.
+    assert_eq!(send("<pasted_content id=\"jean@acme.fr\">")["decision"], "block");
+
+    // Nouvelle règle : un texte déjà rendu est contrôlé de nouveau.
+    rules.keywords.push(Keyword { find: "chez".into(), replace: "MOT_01".into(), on: true });
+    proxy.set_config(Config::new(rules, false));
+    assert_eq!(send(&pasted(&clean))["decision"], "block");
+}
+
 /// (vers le modèle, avant, après) de chaque échange noté.
 fn exchanges(proxy: &Proxy) -> Vec<(bool, String, String)> {
     proxy.journal.as_ref().unwrap().list().iter().map(|e| (e.to_model, e.before.clone(), e.after.clone())).collect()

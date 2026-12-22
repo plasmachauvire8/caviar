@@ -102,6 +102,7 @@ fn anonymize_field() -> Result<String, String> {
     let result = match done {
         Ok(anonymized) if anonymized == text => Ok(tr("Rien à anonymiser dans ce champ").to_owned()),
         Ok(anonymized) => {
+            proxy.issue(&anonymized);
             clipboard::copy(&anonymized).ok_or_else(|| tr("presse-papiers occupé").to_owned())?;
             ctrl(b'V');
             std::thread::sleep(Duration::from_millis(250));

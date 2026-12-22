@@ -90,6 +90,8 @@ pub struct Proxy {
     /// Remplace le fournisseur déduit de la requête (autre service, modèle local…).
     pub upstream: Option<String>,
     ai: Mutex<AiState>,
+    /// Empreintes des textes rendus anonymisés à l'utilisateur, à recoller : voir `issue`.
+    issued: Mutex<HashSet<u64>>,
     /// Modèle d'IA, chargé une fois et partagé avec l'interface.
     pub models: Arc<crate::ia::Shared>,
     /// Journal : (erreur ?, ligne). Ni contenu ni valeur n'y figure.
@@ -100,6 +102,13 @@ pub struct Proxy {
     pub clipboard: std::sync::atomic::AtomicBool,
 }
 
+/// Empreinte insensible à ce qu'un copier-coller change : fins de ligne, blancs autour.
+fn issued_key(text: &str) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.trim().replace('\r', "").hash(&mut h);
+    h.finish()
+}
+
 impl Proxy {
     pub fn new(config: Config, upstream: Option<String>) -> Self {
         Self {
@@ -108,6 +117,7 @@ impl Proxy {
             mapping_file: None,
             upstream,
             ai: Mutex::default(),
+            issued: Mutex::default(),
             models: Arc::default(),
             log: Box::new(|error, line| eprintln!("{}{line}", if error { "caviar : " } else { "" })),
             journal: None,
@@ -117,6 +127,18 @@ impl Proxy {
 
     pub fn set_config(&self, config: Config) {
         *self.config.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(config);
+        // De nouvelles règles peuvent trouver à redire à un texte déjà rendu.
+        self.issued.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
+    /// Retient un texte que Caviar vient d'anonymiser et de rendre à l'utilisateur : recollé
+    /// tel quel, il passe sans nouvelle analyse, qui pourrait conclure autrement.
+    pub fn issue(&self, text: &str) {
+        self.issued.lock().unwrap_or_else(PoisonError::into_inner).insert(issued_key(text));
+    }
+
+    fn is_issued(&self, text: &str) -> bool {
+        self.issued.lock().unwrap_or_else(PoisonError::into_inner).contains(&issued_key(text))
     }
 
     pub fn config(&self) -> Arc<Config> {

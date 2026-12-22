@@ -2,11 +2,13 @@
 //! bureau Claude) : résultats d'outils anonymisés avant que le modèle les lise, entrées
 //! d'outils restaurées avant d'agir sur le poste, message non anonymisé bloqué.
 //! `caviar-cli hook` transmet chaque appel à Caviar ; sans réponse, il refuse lui-même.
-use super::{body, dir_in_projects, Proxy};
+use super::{body, dir_in_projects, journal::Part, Proxy};
 use crate::lang::tr;
 use crate::trf;
+use fancy_regex::Regex;
 use serde_json::{json, Value};
 use std::io::Read;
+use std::sync::LazyLock;
 use tiny_http::{Header, Request, Response};
 
 /// Adresse des hooks sur la passerelle.
@@ -43,7 +45,46 @@ pub fn closed(input: &Value, why: &str) -> Value {
     }
 }
 
+/// Balises dont l'application entoure un texte collé. Leur identifiant (« e8d6 ») vient d'elle,
+/// pas de l'utilisateur : anonymisé, il ferait bloquer jusqu'au texte déjà anonymisé.
+static PASTE_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"</?pasted_content id="[0-9a-f]{1,8}">"#).unwrap());
+
+/// Textes d'un message, sans les balises de collage : ce qui est tapé et chaque texte collé.
+fn message_texts(prompt: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut from = 0;
+    for tag in PASTE_TAG.find_iter(prompt).flatten() {
+        out.push(&prompt[from..tag.start()]);
+        from = tag.end();
+    }
+    if from == 0 {
+        return vec![prompt.to_owned()];
+    }
+    out.push(&prompt[from..]);
+    out.into_iter().map(|t| t.trim_matches(['\r', '\n'])).filter(|t| !t.trim().is_empty()).map(str::to_owned).collect()
+}
+
 impl Proxy {
+    /// Version anonymisée de chaque texte d'un message, et ce qu'en montrera l'historique.
+    /// Un texte déjà passé par Caviar redonne le même.
+    fn protect_message(&self, texts: &[String]) -> Result<(Vec<String>, Vec<Part>), String> {
+        let mut out = vec![];
+        let mut parts = vec![];
+        for text in texts {
+            let mut value = Value::String(text.clone());
+            let restored = self.restore(&mut value);
+            if self.is_issued(text) {
+                parts.extend(restored.into_iter().map(|p| Part { before: p.after, after: p.before, count: p.count }));
+                out.push(text.clone());
+                continue;
+            }
+            // Restauré puis anonymisé : mêmes remplaçants que la première fois.
+            parts.extend(self.protect(&mut value, "hook UserPromptSubmit")?);
+            out.push(value.as_str().unwrap_or_default().to_owned());
+        }
+        Ok((out, parts))
+    }
+
     /// Réponse au hook décrit par `input` (le JSON que Claude Code lui donne).
     pub fn hook_answer(&self, input: &Value) -> Value {
         let config = self.config();
@@ -56,19 +97,20 @@ impl Proxy {
         match event(input) {
             "UserPromptSubmit" => {
                 let prompt = input["prompt"].as_str().unwrap_or("");
-                // Déjà passé par Caviar : restauré puis anonymisé, il redonne le même texte.
-                let mut again = Value::String(self.restore_text(prompt));
-                let parts = match self.protect(&mut again, "hook UserPromptSubmit") {
-                    Ok(p) => p,
+                let texts = message_texts(prompt);
+                let (again, parts) = match self.protect_message(&texts) {
+                    Ok(done) => done,
                     Err(e) => return failed(e),
                 };
-                let again = again.as_str().unwrap_or_default();
-                let passed = again == prompt;
+                let passed = again == texts;
                 self.note(if passed { tr("Message") } else { tr("Message bloqué") }, true, parts);
                 if passed {
                     return json!({});
                 }
-                let copied = self.clipboard.load(std::sync::atomic::Ordering::Relaxed) && crate::clipboard::copy(again).is_some();
+                // Recollé en un seul bloc, ou morceau par morceau.
+                let whole = again.join("\n\n");
+                again.iter().chain([&whole]).for_each(|t| self.issue(t));
+                let copied = self.clipboard.load(std::sync::atomic::Ordering::Relaxed) && crate::clipboard::copy(&whole).is_some();
                 let reason = match copied {
                     true => tr("Caviar : message non anonymisé, pas envoyé. Sa version anonymisée est dans le presse-papiers : coller (Ctrl+V) puis envoyer. Ctrl+Alt+A anonymise le champ avant l'envoi."),
                     false => tr("Caviar : message non anonymisé, pas envoyé. Ctrl+Alt+A dans le champ l'anonymise avant l'envoi."),
