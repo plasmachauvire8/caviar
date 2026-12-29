@@ -72,7 +72,7 @@ Caviar se place entre un outil d'IA (Claude Code, Codex…) et son fournisseur :
 - **allumé** : requêtes anonymisées avec les listes de l'espace actif (et les noms trouvés par l'analyse IA, si elle est allumée), réponses restaurées ;
 - **éteint** : tout passe tel quel, à l'aller comme au retour.
 
-Réglages, « Passerelle IA », « Configurer les outils » : pose ou retire le réglage de Claude Code (`ANTHROPIC_BASE_URL` dans son `settings.json`, copie de l'original gardée), donne celui d'un seul projet et celui de Codex à copier. Pour les autres outils :
+« Configurer les outils », en haut à droite : un bouton et un état (OK ou KO) pour Claude Code en ligne de commande (`ANTHROPIC_BASE_URL` dans son `settings.json`), Codex (`config.toml`) et Claude Code dans l'application de bureau (hooks). Copie de chaque fichier d'origine gardée. Pour les autres outils :
 
 ```powershell
 $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8484"
@@ -104,9 +104,9 @@ Panneau « Historique », onglet « Échanges IA » : ce qui a transité par la 
 
 Sans l'interface : `caviar-cli proxy --lists listes.json [--ai]`.
 
-### Application de bureau Claude : protection par projet
+### Application de bureau Claude : onglet Code
 
-L'application de bureau ignore `ANTHROPIC_BASE_URL`. Sans clé d'API ni changement de compte, des hooks posés dans le projet (Réglages, « Passerelle IA », « Configurer les outils », « Protéger ») font passer par Caviar ce que Claude lit et écrit :
+L'application de bureau ignore `ANTHROPIC_BASE_URL`. Sans clé d'API ni changement de compte, des hooks (« Configurer les outils », « Configurer pour Claude Code (Desktop) ») font passer par Caviar ce que Claude lit et écrit :
 
 - résultats d'outils (fichiers lus, sorties de commandes, recherches…) anonymisés avant que le modèle les lise ;
 - entrées des outils locaux (commandes, fichiers écrits) restaurées avant d'agir sur le poste ; celles des outils réseau (recherche web, serveurs MCP) gardent les remplaçants ;

@@ -135,7 +135,7 @@ La passerelle écoute sur `http://127.0.0.1:8484` tant que Caviar est lancé. Tr
 | Outil | Méthode |
 | --- | --- |
 | Claude Code en terminal ou dans VS Code | [`ANTHROPIC_BASE_URL`](#claude-code-terminal-et-vs-code) |
-| Application de bureau Claude | [Hooks du projet](#application-de-bureau-claude) |
+| Application de bureau Claude | [Hooks](#application-de-bureau-claude) |
 | Codex | [`config.toml`](#codex) |
 | Autres outils | [Variables d'environnement](#autres-outils) |
 
@@ -156,9 +156,9 @@ La passerelle écoute sur `http://127.0.0.1:8484` tant que Caviar est lancé. Tr
 
 ### Claude Code (terminal et VS Code)
 
-Pour **tout le compte** : Réglages, « Passerelle IA », « Configurer les outils (Claude Code, Codex…)… », puis « Configurer pour tout le compte ». Caviar garde une copie du fichier d'origine à côté (`settings.json.avant-caviar`). Si Claude Code passe déjà par une autre adresse, Caviar n'y touche pas : la retirer d'abord à la main.
+Pour **tout le compte** : « Configurer les outils », en haut à droite (ou Réglages, « Passerelle IA »), puis « Configurer pour Claude Code (CLI) ». L'état passe à OK. Caviar garde une copie du fichier d'origine à côté (`settings.json.avant-caviar`). Si Claude Code passe déjà par une autre adresse, Caviar n'y touche pas : la retirer d'abord à la main.
 
-Pour **un seul projet** : « Copier le réglage d'un projet », puis l'ajouter à `.claude\settings.local.json` dans ce projet. Si le fichier existe déjà, y fusionner la clé `env` :
+Pour **un seul projet** : ajouter ceci à `.claude\settings.local.json` dans ce projet. Si le fichier existe déjà, y fusionner la clé `env` :
 
 ```json
 {
@@ -172,12 +172,13 @@ Relancer ensuite Claude Code : les sessions déjà ouvertes gardent l'ancien ré
 
 ### Application de bureau Claude
 
-Elle ignore `ANTHROPIC_BASE_URL`. La protection se pose projet par projet, avec des hooks :
+Elle ignore `ANTHROPIC_BASE_URL`. La protection se pose avec des hooks, dans le même `settings.json` :
 
 1. Vérifier que `caviar-cli.exe` est à côté de `Caviar.exe`.
-2. Réglages, « Passerelle IA », « Projets à anonymiser » : « Ajouter un dossier… ». Attention, dès que cette liste est remplie, les projets qui n'y sont pas passent en clair, y compris pour les autres outils.
-3. « Configurer les outils (Claude Code, Codex…)… », « Application de bureau Claude : protection par projet » : « Protéger » en face du dossier.
-4. Ouvrir une nouvelle session dans ce projet.
+2. « Configurer les outils », « Configurer pour Claude Code (Desktop) ».
+3. Ouvrir une nouvelle session.
+
+Tous les projets de l'onglet Code sont concernés. **Caviar fermé ou coffre verrouillé, messages et outils y sont bloqués partout**, même dans un projet exclu. Caviar ouvert, « Projets à anonymiser » et « Projets à exclure » s'appliquent. Les sessions en terminal et dans VS Code ignorent ces hooks : elles ont leur propre bouton.
 
 À l'usage :
 
@@ -185,13 +186,15 @@ Elle ignore `ANTHROPIC_BASE_URL`. La protection se pose projet par projet, avec 
 - **Ctrl+Alt+R** sur une réponse sélectionnée copie le texte restauré.
 - **Non protégés** : les fichiers joints avec `@` et le contenu de `CLAUDE.md`.
 
-Ne pas ajouter aussi `ANTHROPIC_BASE_URL` au même projet : une seule méthode par projet.
+Les hooks posés projet par projet par une version précédente restent en place ; « Retirer » enlève aussi ceux des « Projets à anonymiser ».
 
 Les **discussions** de l'application (hors onglet Code) n'ont besoin d'aucun réglage par projet : [ce qui est protégé, ce qui ne l'est pas](../README.fr.md#application-de-bureau-claude--discussions).
 
 ### Codex
 
-Ajouter à `%USERPROFILE%\.codex\config.toml`. La ligne `model_provider` va en tête du fichier, avant tout `[tableau]`.
+« Configurer les outils », « Configurer pour Codex (Desktop) », puis relancer Codex. Caviar complète `%USERPROFILE%\.codex\config.toml` selon la connexion (compte ChatGPT ou clé d'API) et garde une copie du fichier d'origine (`config.toml.avant-caviar`). Après un changement de connexion ou de port, l'état repasse à KO : configurer à nouveau.
+
+À la main, la ligne `model_provider` va en tête du fichier, avant tout `[tableau]`.
 
 Avec une clé d'API OpenAI, dans la variable `OPENAI_API_KEY` :
 
@@ -275,7 +278,7 @@ Quitter Caviar d'abord, ou choisir un autre port avec `--port`. Ici, tout est an
 
 **Désinstaller**, dans cet ordre :
 
-1. « Configurer les outils… » : « Retirer » pour Claude Code et pour chaque projet protégé. Enlever à la main les réglages copiés (projet, Codex, variables d'environnement).
+1. « Configurer les outils » : « Retirer » pour chaque application. Enlever à la main les réglages copiés (projet, variables d'environnement).
 2. Réglages, « Démarrage » : éteindre « Démarrer avec Windows ».
 3. Menu de l'icône, « Quitter ».
 4. Supprimer le dossier de `Caviar.exe`, puis `%LOCALAPPDATA%\Caviar` (modèle) et `%APPDATA%\Caviar` (configuration et coffre). La suppression du coffre est définitive.

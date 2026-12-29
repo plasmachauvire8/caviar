@@ -72,7 +72,7 @@ Caviar sits between an AI tool (Claude Code, Codex…) and its provider: it anon
 - **on**: requests anonymized with the lists of the active workspace (and the names found by the AI analysis, if it is on), answers restored;
 - **off**: everything passes as is, both ways.
 
-Settings, « AI Gateway », « Set up the tools »: sets or removes Claude Code's setting (`ANTHROPIC_BASE_URL` in its `settings.json`, a copy of the original kept), and gives the one for a single project and the one for Codex to copy. For other tools:
+« Set up the tools », top right: a button and a status (OK or KO) for Claude Code on the command line (`ANTHROPIC_BASE_URL` in its `settings.json`), Codex (`config.toml`) and Claude Code in the desktop app (hooks). A copy of each original file is kept. For other tools:
 
 ```powershell
 $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8484"
@@ -104,9 +104,9 @@ $env:OPENAI_BASE_URL = "http://127.0.0.1:8484/v1"
 
 Without the interface: `caviar-cli proxy --lists lists.json [--ai]`.
 
-### Claude desktop app: protection per project
+### Claude desktop app: Code tab
 
-The desktop app ignores `ANTHROPIC_BASE_URL`. With no API key and no account change, hooks set in the project (Settings, « AI Gateway », « Set up the tools », « Protect ») route what Claude reads and writes through Caviar:
+The desktop app ignores `ANTHROPIC_BASE_URL`. With no API key and no account change, hooks (« Set up the tools », « Set up for Claude Code (Desktop) ») route what Claude reads and writes through Caviar:
 
 - tool results (files read, command output, searches…) anonymized before the model reads them;
 - inputs of local tools (commands, files written) restored before acting on the computer; those of network tools (web search, MCP servers) keep the replacement values;

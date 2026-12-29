@@ -310,6 +310,9 @@ impl App {
     pub fn open_settings(&mut self) {
         self.modal = Some(Modal::Settings);
     }
+    pub fn open_tools(&mut self) {
+        self.modal = Some(Modal::tools());
+    }
     pub fn open_export(&mut self) {
         self.modal = Some(Modal::ExportLists);
     }
@@ -1032,6 +1035,18 @@ impl App {
                     }
                     ui.add_space(6.0);
                     self.ai_switches(ui, t);
+                    ui.add_space(10.0);
+                    // Fenêtre étroite : l'icône seule.
+                    let label = tr("Configurer les outils");
+                    let font = egui::FontId::proportional(13.0);
+                    let need = ui.painter().layout_no_wrap(label.to_owned(), font, t.text).size().x + 24.0;
+                    let clicked = match ui.available_width() >= need {
+                        true => widgets::primary(ui, t, label).clicked(),
+                        false => icon_button(ui, t, icon::LINK, label, true).clicked(),
+                    };
+                    if clicked {
+                        self.open_tools();
+                    }
                 });
             });
         });
@@ -1042,7 +1057,7 @@ impl App {
         let g = &self.gateway;
         let dot = match () {
             _ if g.error || g.server.is_none() => t.warn,
-            _ if self.settings.gateway.enabled => egui::Color32::from_rgb(0x2e, 0xa0, 0x43),
+            _ if self.settings.gateway.enabled => t.good(),
             _ => t.muted,
         };
         let mode = match self.settings.gateway.enabled {
@@ -1050,10 +1065,9 @@ impl App {
             false => tr("coupée : les requêtes passent telles quelles"),
         };
         let tip = format!(
-            "{}\n{mode}\n{}\n{}",
+            "{}\n{mode}\n{}",
             crate::tools::base_url(self.settings.gateway.port),
-            trf!("{n} requêtes · {status}", n = g.requests, status = g.status),
-            tr("Configurer les outils : Réglages, Passerelle IA")
+            trf!("{n} requêtes · {status}", n = g.requests, status = g.status)
         );
         let r = bar_switch(ui, t, &mut self.settings.gateway.enabled, tr("Passerelle IA"), Some(dot));
         if r.on_hover_text(tip).changed() && self.gateway.stopped {

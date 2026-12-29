@@ -38,6 +38,16 @@ pub const RADIUS: u8 = 10;
 pub const LINE_HEIGHT: f32 = 1.55;
 
 impl Theme {
+    /// Fond du bouton principal, sous un texte blanc.
+    pub fn primary(&self) -> Color32 {
+        if self.dark { c(0x3574f0) } else { self.accent }
+    }
+
+    /// État correct : service en marche, outil configuré.
+    pub fn good(&self) -> Color32 {
+        if self.dark { c(0x5fb865) } else { c(0x1f8a35) }
+    }
+
     pub fn new(s: &Settings, system_dark: bool) -> Self {
         let dark = match s.tone {
             Tone::Systeme => system_dark,

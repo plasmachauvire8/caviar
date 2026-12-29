@@ -36,6 +36,8 @@ ureq = { version = "3", default-features = false, features = ["rustls", "platfor
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
 regex = "1"
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+# config.toml de Codex, modifié sans perdre ses commentaires.
+toml_edit = "0.25"
 # Zone de notification : Caviar fermé reste en arrière-plan.
 tray-icon = "0.21"
 # Champ de saisie de l'application Claude : lu par l'accessibilité de Windows (UI Automation).

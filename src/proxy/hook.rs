@@ -159,15 +159,27 @@ impl Proxy {
     }
 }
 
-/// `caviar-cli hook [--port n]` : lit l'appel sur l'entrée standard, le transmet à Caviar et
-/// écrit sa réponse. Caviar injoignable : réponse prudente, rien ne passe en clair.
+/// Outils qui lisent les mêmes réglages que l'application de bureau mais passent par la
+/// passerelle. Une origine inconnue reste protégée.
+fn uses_gateway(entrypoint: Option<&str>) -> bool {
+    matches!(entrypoint, Some("cli" | "sdk-cli" | "claude-vscode"))
+}
+
+/// `caviar-cli hook [--port n] [--desktop]` : lit l'appel sur l'entrée standard, le transmet à Caviar et
+/// écrit sa réponse. `--desktop` : sans effet hors de l'application de bureau. Caviar injoignable : réponse prudente, rien ne passe en clair.
 pub fn cli(args: Vec<String>) -> std::process::ExitCode {
     let mut port = 8484u16;
+    let mut desktop = false;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         if a == "--port" {
             port = it.next().and_then(|p| p.parse().ok()).unwrap_or(port);
         }
+        desktop |= a == "--desktop";
+    }
+    if desktop && uses_gateway(std::env::var("CLAUDE_CODE_ENTRYPOINT").ok().as_deref()) {
+        println!("{{}}");
+        return std::process::ExitCode::SUCCESS;
     }
     let mut raw = String::new();
     let _ = std::io::stdin().read_to_string(&mut raw);

@@ -135,7 +135,7 @@ The gateway listens on `http://127.0.0.1:8484` as long as Caviar is running. How
 | Tool | Method |
 | --- | --- |
 | Claude Code in a terminal or in VS Code | [`ANTHROPIC_BASE_URL`](#claude-code-terminal-and-vs-code) |
-| Claude desktop app | [Project hooks](#claude-desktop-app) |
+| Claude desktop app | [Hooks](#claude-desktop-app) |
 | Codex | [`config.toml`](#codex) |
 | Other tools | [Environment variables](#other-tools) |
 
@@ -156,9 +156,9 @@ The gateway listens on `http://127.0.0.1:8484` as long as Caviar is running. How
 
 ### Claude Code (terminal and VS Code)
 
-For the **whole account**: Settings, "AI Gateway", "Set up the tools (Claude Code, Codex…)…", then "Set up for the whole account". Caviar keeps a copy of the original file next to it (`settings.json.avant-caviar`). If Claude Code already goes through another address, Caviar leaves it alone: remove it by hand first.
+For the **whole account**: "Set up the tools", top right (or Settings, "AI Gateway"), then "Set up for Claude Code (CLI)". The status turns to OK. Caviar keeps a copy of the original file next to it (`settings.json.avant-caviar`). If Claude Code already goes through another address, Caviar leaves it alone: remove it by hand first.
 
-For **a single project**: "Copy the setting for a project", then add it to `.claude\settings.local.json` in that project. If the file already exists, merge the `env` key into it:
+For **a single project**: add this to `.claude\settings.local.json` in that project. If the file already exists, merge the `env` key into it:
 
 ```json
 {
@@ -172,12 +172,13 @@ Then restart Claude Code: sessions already open keep the old setting. Your usual
 
 ### Claude desktop app
 
-It ignores `ANTHROPIC_BASE_URL`. Protection is set project by project, with hooks:
+It ignores `ANTHROPIC_BASE_URL`. Protection is set with hooks, in the same `settings.json`:
 
 1. Check that `caviar-cli.exe` is next to `Caviar.exe`.
-2. Settings, "AI Gateway", "Projects to anonymize": "Add a folder…". Beware: once this list is filled in, projects that are not on it pass in clear, for the other tools too.
-3. "Set up the tools (Claude Code, Codex…)…", "Claude desktop app: protection per project": "Protect" next to the folder.
-4. Open a new session in that project.
+2. "Set up the tools", "Set up for Claude Code (Desktop)".
+3. Open a new session.
+
+This covers every project of the Code tab. **With Caviar closed or the vault locked, messages and tools are blocked there everywhere**, even in an excluded project. With Caviar open, "Projects to anonymize" and "Projects to exclude" apply. Terminal and VS Code sessions ignore these hooks: they have their own button.
 
 In use:
 
@@ -185,13 +186,15 @@ In use:
 - **Ctrl+Alt+R** on a selected answer copies the restored text.
 - **Not protected**: files attached with `@` and the content of `CLAUDE.md`.
 
-Do not also add `ANTHROPIC_BASE_URL` to the same project: one method per project.
+Hooks set project by project by an earlier version stay in place; "Remove" also removes those of the "Projects to anonymize".
 
 The app's **chats** (outside the Code tab) need no setting per project: [what is protected, what is not](../README.md#claude-desktop-app-chats).
 
 ### Codex
 
-Add to `%USERPROFILE%\.codex\config.toml`. The `model_provider` line goes at the top of the file, before any `[table]`.
+"Set up the tools", "Set up for Codex (Desktop)", then restart Codex. Caviar completes `%USERPROFILE%\.codex\config.toml` according to the sign-in (ChatGPT account or API key) and keeps a copy of the original file (`config.toml.avant-caviar`). After a change of sign-in or port, the status goes back to KO: set up again.
+
+By hand, the `model_provider` line goes at the top of the file, before any `[table]`.
 
 With an OpenAI API key, in the `OPENAI_API_KEY` variable:
 
@@ -275,7 +278,7 @@ Quit Caviar first, or choose another port with `--port`. Here everything is anon
 
 **Uninstall**, in this order:
 
-1. "Set up the tools…": "Remove" for Claude Code and for each protected project. Remove by hand the settings you copied (project, Codex, environment variables).
+1. "Set up the tools": "Remove" for each application. Remove by hand the settings you copied (project, environment variables).
 2. Settings, "Startup": turn off "Start with Windows".
 3. Icon menu, "Quit".
 4. Delete the folder of `Caviar.exe`, then `%LOCALAPPDATA%\Caviar` (model) and `%APPDATA%\Caviar` (configuration and vault). Deleting the vault is permanent.

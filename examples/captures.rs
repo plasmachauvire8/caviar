@@ -1,4 +1,4 @@
-//! Captures de l'interface avec des données fictives : `cargo run --example captures -- <dossier> [langue]`
+//! Captures de l'interface avec des données fictives : `cargo run --example captures -- <dossier> [langue] [largeur hauteur]`
 use caviar::engine::Keyword;
 use caviar::model::{Store, Tone};
 use caviar::engine::{Kind, Row};
@@ -11,7 +11,7 @@ const A: &str = "[service]\nlisten = 0.0.0.0:8080\nworkers = 4\nlegacy_mode = tr
 const B: &str = "[service]\nlisten = 0.0.0.0:8443\nworkers = 4\n\n[log]\nlevel = info\nformat = json\nrotate = daily\nkeep = 14\n";
 
 type Step = (&'static str, fn(&mut App));
-const STEPS: [Step; 11] = [
+const STEPS: [Step; 12] = [
     ("1-ilots-sombre", |a| {
         a.settings_mut().tone = Tone::Sombre;
         a.settings_mut().language = std::env::args().nth(2).unwrap_or_default();
@@ -55,6 +55,7 @@ const STEPS: [Step; 11] = [
         a.open_search("");
         a.open_settings();
     }),
+    ("8b-outils", |a| a.open_tools()),
     ("9-export", |a| a.open_export()),
     ("a-coffre", |a| {
         a.open_settings();
@@ -115,7 +116,8 @@ impl eframe::App for Shots {
 fn main() -> eframe::Result {
     let dir = std::path::PathBuf::from(std::env::args().nth(1).expect("dossier de sortie"));
     std::fs::create_dir_all(&dir).unwrap();
-    let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1360.0, 800.0]), ..Default::default() };
+    let size = |n, default| std::env::args().nth(n).and_then(|a| a.parse().ok()).unwrap_or(default);
+    let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([size(3, 1360.0), size(4, 800.0)]), ..Default::default() };
     let make = move |cc: &eframe::CreationContext| -> Result<Box<dyn eframe::App>, Box<dyn std::error::Error + Send + Sync>> {
         let app = App::new(&cc.egui_ctx, Store::load_from(dir.join("etat-inexistant.json")));
         Ok(Box::new(Shots { app, step: 0, frame: 0, dir }))

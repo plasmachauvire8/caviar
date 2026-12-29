@@ -187,7 +187,7 @@ pub fn link(ui: &mut Ui, t: &Theme, text: &str, color: Color32) -> Response {
 
 pub fn primary(ui: &mut Ui, t: &Theme, text: &str) -> Response {
     let b = egui::Button::new(egui::RichText::new(text).color(Color32::WHITE));
-    ui.add(b.fill(if t.dark { Color32::from_rgb(0x35, 0x74, 0xf0) } else { t.accent }).stroke(Stroke::NONE))
+    ui.add(b.fill(t.primary()).stroke(Stroke::NONE))
 }
 
 pub fn section(ui: &mut Ui, t: &Theme, text: &str) {
