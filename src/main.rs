@@ -3,6 +3,13 @@ use caviar::{model::Store, ui::App};
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    // Appelé par un hook de Claude Code : répondre et sortir, sans fenêtre.
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("hook") {
+        caviar::lang::set("");
+        caviar::proxy::hook::cli(args.collect());
+        return Ok(());
+    }
     caviar::lang::set("");
     // Un seul Caviar : relancé, il montre celui qui tourne déjà, en arrière-plan ou non.
     if caviar::tray::already_running() && caviar::tray::activate_other_instance() {

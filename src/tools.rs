@@ -199,18 +199,18 @@ pub fn codex_remove(dir: &Path) -> Result<(), String> {
 
 // ------------------------------------------------------------------ hooks de l'application de bureau Claude
 
-/// Commande des hooks : caviar-cli.exe à côté de Caviar.exe, relié à la passerelle.
+/// Commande des hooks : Caviar.exe lui-même, relié à la passerelle ; aucun autre fichier requis.
 /// `--desktop` : sans effet dans le terminal et VS Code, qui lisent les mêmes réglages mais
 /// passent, eux, par la passerelle.
 pub fn hook_command(port: u16) -> Option<String> {
-    let cli = std::env::current_exe().ok()?.parent()?.join("caviar-cli.exe");
-    cli.is_file().then(|| format!("\"{}\" hook --port {port} --desktop", cli.display().to_string().replace('\\', "/")))
+    let exe = std::env::current_exe().ok()?;
+    Some(format!("\"{}\" hook --port {port} --desktop", exe.display().to_string().replace('\\', "/")))
 }
 
+/// Posé par Caviar, quel que soit le nom du programme ; caviar-cli jusqu'à la 0.9.0.
 fn is_ours(entry: &Value) -> bool {
-    entry["hooks"].as_array().is_some_and(|h| {
-        h.iter().any(|x| x["command"].as_str().is_some_and(|c| c.contains("caviar-cli") && c.contains(" hook")))
-    })
+    let ours = |c: &str| (c.contains("caviar-cli") && c.contains(" hook")) || (c.contains(" hook --port ") && c.ends_with(" --desktop"));
+    entry["hooks"].as_array().is_some_and(|h| h.iter().any(|x| x["command"].as_str().is_some_and(ours)))
 }
 
 const EVENTS: [&str; 3] = ["UserPromptSubmit", "PreToolUse", "PostToolUse"];
@@ -313,7 +313,7 @@ mod tests {
         let path = dir.join("settings.json");
         let theirs = r#"{"permissions":{"allow":["Bash(ls)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"autre.exe"}]}]}}"#;
         std::fs::write(&path, theirs).unwrap();
-        let command = "\"C:/x/caviar-cli.exe\" hook --port 8484 --desktop";
+        let command = "\"C:/x/Caviar (1).exe\" hook --port 8484 --desktop";
         assert_eq!(hooks_state(&path, Some(command)).unwrap(), State::Off);
         // Un ancien port est remplacé, pas doublé.
         hooks_install(&path, "\"C:/x/caviar-cli.exe\" hook --port 9000").unwrap();

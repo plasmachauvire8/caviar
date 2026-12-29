@@ -655,7 +655,7 @@ impl App {
             let tip = format!("{}\n{}", settings.display(), tr("Hooks : Caviar fermé ou coffre verrouillé, messages et outils sont bloqués dans l'application."));
             match tool_row(ui, t, tr("Configurer pour Claude Code (Desktop)"), &state, !projects.is_empty(), &tip) {
                 Some(true) => {
-                    let missing = || tr("caviar-cli.exe absent à côté de Caviar.exe").to_owned();
+                    let missing = || tr("chemin du programme inconnu").to_owned();
                     report(message, error, command.ok_or_else(missing).and_then(|c| tools::hooks_install(&settings, &c)));
                 }
                 Some(false) => {

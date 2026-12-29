@@ -19,7 +19,7 @@ Il faut Windows 10 ou 11, 64 bits. Aucun droit d'administrateur n'est nécessair
 ### Avec une version publiée
 
 1. Créer un dossier définitif, par exemple `C:\Outils\Caviar`. Le démarrage avec Windows et les hooks retiennent cet emplacement : ne plus le déplacer ensuite.
-2. Depuis la [dernière version](https://github.com/plasmachauvire8/caviar/releases/latest), y télécharger `Caviar.exe` et `caviar-cli.exe`. Le second sert à la ligne de commande et à la protection de l'application de bureau Claude ; il doit rester à côté de `Caviar.exe`.
+2. Depuis la [dernière version](https://github.com/plasmachauvire8/caviar/releases/latest), y télécharger `Caviar.exe` et `caviar-cli.exe`. Le second, facultatif, sert à la ligne de commande.
 3. Comparer les empreintes à celles de la page de la version :
 
    ```powershell
@@ -174,7 +174,7 @@ Relancer ensuite Claude Code : les sessions déjà ouvertes gardent l'ancien ré
 
 Elle ignore `ANTHROPIC_BASE_URL`. La protection se pose avec des hooks, dans le même `settings.json` :
 
-1. Vérifier que `caviar-cli.exe` est à côté de `Caviar.exe`.
+1. Mettre `Caviar.exe` dans son dossier définitif : les hooks l'appellent à cet endroit. **Déplacé ou renommé ensuite, la protection cesse** jusqu'à une nouvelle configuration.
 2. « Configurer les outils », « Configurer pour Claude Code (Desktop) ».
 3. Ouvrir une nouvelle session.
 
@@ -269,7 +269,7 @@ Quitter Caviar d'abord, ou choisir un autre port avec `--port`. Ici, tout est an
 | `modèle local injoignable` | Démarrer Ollama ou le serveur, vérifier l'adresse |
 | `adresse non prise en charge` | L'outil utilise une API que la passerelle ne connaît pas |
 | `la requête contient une image ou un fichier…` | Retirer la pièce jointe, ou allumer « Laisser passer images et fichiers » (envoi en clair) |
-| `caviar-cli.exe absent à côté de Caviar.exe` | Copier `caviar-cli.exe` dans le même dossier |
+| `caviar-cli.exe absent à côté de Caviar.exe` | Version 0.9.0 ou antérieure : mettre à jour, ou copier `caviar-cli.exe` dans le même dossier |
 | `raccourci … déjà pris par une autre application` | Fermer l'application qui utilise Ctrl+Alt+A ou Ctrl+Alt+R, puis relancer Caviar |
 
 ## 5. Mettre à jour, désinstaller

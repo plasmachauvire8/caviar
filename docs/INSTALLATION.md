@@ -19,7 +19,7 @@ You need Windows 10 or 11, 64-bit. No administrator rights are required.
 ### From a release
 
 1. Create a permanent folder, for example `C:\Tools\Caviar`. Starting with Windows and the hooks both remember this location: do not move it afterwards.
-2. From the [latest release](https://github.com/plasmachauvire8/caviar/releases/latest), download `Caviar.exe` and `caviar-cli.exe` into it. The second one is used for the command line and to protect the Claude desktop app; it must stay next to `Caviar.exe`.
+2. From the [latest release](https://github.com/plasmachauvire8/caviar/releases/latest), download `Caviar.exe` and `caviar-cli.exe` into it. The second one, optional, is for the command line.
 3. Compare the hashes with those on the release page:
 
    ```powershell
@@ -174,7 +174,7 @@ Then restart Claude Code: sessions already open keep the old setting. Your usual
 
 It ignores `ANTHROPIC_BASE_URL`. Protection is set with hooks, in the same `settings.json`:
 
-1. Check that `caviar-cli.exe` is next to `Caviar.exe`.
+1. Put `Caviar.exe` in its permanent folder: the hooks call it there. **If it is moved or renamed later, protection stops** until you set up again.
 2. "Set up the tools", "Set up for Claude Code (Desktop)".
 3. Open a new session.
 
@@ -269,7 +269,7 @@ Quit Caviar first, or choose another port with `--port`. Here everything is anon
 | `local model unreachable` | Start Ollama or the server, check the address |
 | `unsupported address` | The tool uses an API the gateway does not know |
 | `the request contains an image or a file…` | Remove the attachment, or turn on "Let images and files through" (sent in clear) |
-| `caviar-cli.exe missing next to Caviar.exe` | Copy `caviar-cli.exe` to the same folder |
+| `caviar-cli.exe missing next to Caviar.exe` | Version 0.9.0 or earlier: update, or copy `caviar-cli.exe` to the same folder |
 | `shortcut … already taken by another application` | Close the application using Ctrl+Alt+A or Ctrl+Alt+R, then restart Caviar |
 
 ## 5. Update, uninstall
