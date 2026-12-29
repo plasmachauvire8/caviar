@@ -156,6 +156,19 @@ fn every_builtin_detects() {
     }
 }
 
+/// Un fichier de réglages locaux n'est pas un domaine ; un hôte en .local le reste.
+#[test]
+fn local_config_file_is_not_a_domain() {
+    let mut f = Fix::new();
+    f.det.retain(|d| d.id == "domain");
+    for t in ["876 ./.claude/settings.local.json", "CLAUDE.local.md", "voir docker-compose.local.yml."] {
+        assert_eq!(f.go(t).text, t);
+    }
+    for t in ["serveur.local", "settings.local", "acme.local.json", "dc1.corp.local.log", "settings.local.json.acme.fr"] {
+        assert_ne!(f.go(t).text, t, "{t}");
+    }
+}
+
 #[test]
 fn exclusions_note_strict_suspects() {
     let mut f = Fix::new();

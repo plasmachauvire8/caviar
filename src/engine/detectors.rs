@@ -89,7 +89,9 @@ pub fn builtin() -> Vec<Detector> {
         ("home", "Dossier utilisateur", "USER_{n}", Check::Account, r#"(?i)(?:\b[a-z]:\\Users\\|\\\\[^\\\s]+\\Users\\|/home/|/Users/)(?P<v>[^\\/\s"':*?<>|]+)"#.into()),
         ("server", "Nom de serveur", "SRV_{n}", Check::None, server),
         ("user", "Nom d'utilisateur", "USER_{n}", Check::Account, USER.join("|")),
-        ("domain", "Nom de domaine", "domain{n}.example", Check::None, r"(?i)(?<![\w.-])(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+(?:com|net|org|fr|ch|be|de|eu|uk|it|es|io|co|local|lan|corp|intra|internal|int|gov|edu|info|biz|cloud|online|tech)\b".into()),
+        // Écarte les fichiers de réglages locaux (settings.local.json). Noms connus seulement :
+        // « acme.local.json » peut porter un vrai domaine interne et reste masqué.
+        ("domain", "Nom de domaine", "domain{n}.example", Check::None, r"(?i)(?<![\w.-])(?!(?:settings|config|appsettings|application|docker-compose|compose|claude)\.local\.(?:jsonc?|ya?ml|toml|ini|md|[cm]?[jt]s|php|py|properties)(?![\w-]|\.\w))(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+(?:com|net|org|fr|ch|be|de|eu|uk|it|es|io|co|local|lan|corp|intra|internal|int|gov|edu|info|biz|cloud|online|tech)\b".into()),
         ("nir", "Numéro de sécurité sociale", "NIR_{n}", Check::Nir, r"(?<!\w)[12378] ?\d{2} ?(?:0[1-9]|1[0-2]|[2-9]\d) ?(?:\d{2}|2[ABab]) ?\d{3} ?\d{3} ?\d{2}(?!\w)".into()),
         ("phone", "Téléphone", "PHONE_{n}", Check::None, r"(?<![\w+.])(?:\+\d{1,3}[ .-]?(?:\(0\)[ .-]?)?\d{1,3}(?:[ .-]?\d{2,4}){2,4}|0[1-9](?:[ .-]?\d{2}){4})(?![\w.]?\d)".into()),
         ("iban", "IBAN", "IBAN_{n}", Check::Iban, r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b".into()),
