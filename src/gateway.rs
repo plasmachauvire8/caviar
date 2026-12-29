@@ -21,6 +21,8 @@ pub struct Control {
     pub messages_only: bool,
     /// Messages des discussions de l'application Claude.
     pub discussions: bool,
+    /// Réponses restaurées à l'affichage dans l'application de bureau, par son hook.
+    pub restore_display: bool,
     pub keywords: Vec<Keyword>,
     pub detectors: Vec<StoredDetector>,
     pub options: Options,

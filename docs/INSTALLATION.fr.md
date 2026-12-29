@@ -184,6 +184,7 @@ Tous les projets de l'onglet Code sont concernés. **Caviar fermé ou coffre ver
 
 - **Ctrl+Alt+A** dans le champ de saisie anonymise le message avant l'envoi. Un message envoyé sans l'être est bloqué ; sa version anonymisée est dans le presse-papiers, prête à coller.
 - **Ctrl+Alt+R** sur une réponse sélectionnée copie le texte restauré.
+- Pour voir directement les vraies valeurs dans les réponses : Réglages, « Passerelle IA », « Claude Code (Desktop) : afficher les réponses avec les vraies valeurs » (éteint par défaut). Seul l'affichage change : les remplaçants restent visibles pendant l'écriture et dans une conversation rouverte. À éviter avec Remote Control, qui pourrait transmettre le texte affiché.
 - **Non protégés** : les fichiers joints avec `@` et le contenu de `CLAUDE.md`.
 
 Les hooks posés projet par projet par une version précédente restent en place ; « Retirer » enlève aussi ceux des « Projets à anonymiser ».

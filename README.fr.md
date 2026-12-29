@@ -111,7 +111,7 @@ L'application de bureau ignore `ANTHROPIC_BASE_URL`. Sans clé d'API ni changeme
 - résultats d'outils (fichiers lus, sorties de commandes, recherches…) anonymisés avant que le modèle les lise ;
 - entrées des outils locaux (commandes, fichiers écrits) restaurées avant d'agir sur le poste ; celles des outils réseau (recherche web, serveurs MCP) gardent les remplaçants ;
 - message tapé ou collé : **Ctrl+Alt+A** l'anonymise sur place avant l'envoi ; un message envoyé sans l'être est bloqué, et sa version anonymisée est mise dans le presse-papiers ;
-- réponses affichées avec les remplaçants : **Ctrl+Alt+R** sur une sélection la restaure dans le presse-papiers.
+- réponses affichées avec les remplaçants : **Ctrl+Alt+R** sur une sélection la restaure dans le presse-papiers ; un réglage, éteint par défaut, affiche directement les vraies valeurs.
 
 Caviar fermé ou coffre verrouillé : outils refusés, messages bloqués, rien ne passe en clair. Les fichiers joints avec `@` et le contenu de `CLAUDE.md` n'empruntent pas les outils : ils ne sont pas anonymisés.
 

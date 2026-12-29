@@ -522,6 +522,20 @@ fn hooks_are_in_the_journal() {
     assert_eq!(sources, ["Message bloqué", "Bash", "Bash"]);
 }
 
+#[test]
+fn answers_are_restored_for_display_only_when_asked() {
+    let (_url, _seen, proxy) = setup("application/json", echo);
+    let shown = json!({ "hook_event_name": "MessageDisplay", "index": 0, "final": true, "delta": "Écrit à Client Un\n" });
+    assert_eq!(proxy.hook_answer(&shown), json!({}), "éteint par défaut");
+    let mut config = Config::new(proxy.config().rules.clone(), false);
+    config.restore_display = true;
+    proxy.set_config(config);
+    let out = proxy.hook_answer(&shown);
+    assert_eq!(out["hookSpecificOutput"], json!({ "hookEventName": "MessageDisplay", "displayContent": "Écrit à acme\n" }));
+    let plain = json!({ "hook_event_name": "MessageDisplay", "delta": "rien à restaurer" });
+    assert_eq!(proxy.hook_answer(&plain), json!({}));
+}
+
 /// Passerelle réduite aux messages et aux résultats d'outils.
 fn messages_only(proxy: &Proxy) {
     let mut config = Config::new(proxy.config().rules.clone(), false);

@@ -213,7 +213,7 @@ fn is_ours(entry: &Value) -> bool {
     entry["hooks"].as_array().is_some_and(|h| h.iter().any(|x| x["command"].as_str().is_some_and(ours)))
 }
 
-const EVENTS: [&str; 3] = ["UserPromptSubmit", "PreToolUse", "PostToolUse"];
+const EVENTS: [&str; 4] = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "MessageDisplay"];
 
 /// Réglages locaux d'un projet : les versions précédentes de Caviar y posaient les hooks.
 pub fn project_settings(dir: &Path) -> PathBuf {
@@ -228,7 +228,7 @@ pub fn hooks_state(path: &Path, command: Option<&str>) -> Result<State, String> 
     let current = |e: &Value| e["hooks"].as_array().is_some_and(|h| h.iter().any(|x| x["command"].as_str().is_some_and(|c| Some(c) == command)));
     Ok(match (any(&current), any(&is_ours)) {
         _ if m.get("disableAllHooks").and_then(Value::as_bool) == Some(true) => State::Stale,
-        (3, _) => State::Ok,
+        (n, _) if n == EVENTS.len() => State::Ok,
         (_, 0) => State::Off,
         _ => State::Stale,
     })
@@ -242,14 +242,14 @@ pub fn hooks_install(path: &Path, command: &str) -> Result<(), String> {
     }
     let hooks = m.entry("hooks").or_insert_with(|| Value::Object(Map::new()));
     let Some(hooks) = hooks.as_object_mut() else { return Err(tr("réglage « hooks » inattendu dans le fichier de Claude Code").into()) };
-    // Analyse IA possible : jusqu'à deux minutes.
-    let ours = serde_json::json!([{ "type": "command", "command": command, "timeout": 120 }]);
     for event in EVENTS {
         let list = hooks.entry(event).or_insert_with(|| Value::Array(vec![]));
         let Some(list) = list.as_array_mut() else { return Err(tr("réglage « hooks » inattendu dans le fichier de Claude Code").into()) };
         list.retain(|e| !is_ours(e));
-        let mut entry = serde_json::json!({ "hooks": ours });
-        if event != "UserPromptSubmit" {
+        // Analyse IA possible : jusqu'à deux minutes. L'affichage, lui, n'attend pas.
+        let timeout = if event == "MessageDisplay" { 10 } else { 120 };
+        let mut entry = serde_json::json!({ "hooks": [{ "type": "command", "command": command, "timeout": timeout }] });
+        if event.ends_with("ToolUse") {
             entry["matcher"] = "*".into();
         }
         list.push(entry);

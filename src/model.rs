@@ -139,6 +139,9 @@ pub struct GatewaySettings {
     pub messages_only: bool,
     /// Anonymiser les messages des discussions de l'application de bureau Claude, à l'envoi.
     pub discussions: bool,
+    /// Vraies valeurs dans les réponses affichées par Claude Code (Desktop). Éteint par
+    /// défaut : l'application pourrait les transmettre à ses autres écrans (Remote Control).
+    pub restore_display: bool,
     /// Dossiers de projet dont les requêtes sont anonymisées ; vide : toutes.
     pub projects: Vec<String>,
     /// Dossiers de projet laissés tels quels, même sous un dossier de `projects`.
@@ -147,7 +150,7 @@ pub struct GatewaySettings {
 
 impl Default for GatewaySettings {
     fn default() -> Self {
-        Self { enabled: false, port: 8484, strict: false, allow_binary: false, messages_only: true, discussions: true, projects: vec![], excluded_projects: vec![] }
+        Self { enabled: false, port: 8484, strict: false, allow_binary: false, messages_only: true, discussions: true, restore_display: false, projects: vec![], excluded_projects: vec![] }
     }
 }
 

@@ -184,6 +184,7 @@ In use:
 
 - **Ctrl+Alt+A** in the input field anonymizes the message before sending. A message sent without it is blocked; its anonymized version is in the clipboard, ready to paste.
 - **Ctrl+Alt+R** on a selected answer copies the restored text.
+- To see the real values directly in answers: Settings, "AI Gateway", "Claude Code (Desktop): show answers with the real values" (off by default). Only the display changes: replacement values still show while the answer is being written and in a reopened conversation. Avoid it with Remote Control, which might transmit the displayed text.
 - **Not protected**: files attached with `@` and the content of `CLAUDE.md`.
 
 Hooks set project by project by an earlier version stay in place; "Remove" also removes those of the "Projects to anonymize".

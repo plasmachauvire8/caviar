@@ -590,6 +590,10 @@ impl App {
         if g.discussions {
             note(ui, tr("Textes tapés ou collés seulement : fichiers joints, images et dictée vocale partent tels quels. Réponses affichées avec les remplaçants : Ctrl+Alt+R sur une sélection."), t.muted);
         }
+        switch(ui, t, &mut g.restore_display, tr("Claude Code (Desktop) : afficher les réponses avec les vraies valeurs"));
+        if g.restore_display {
+            note(ui, tr("Le modèle garde les remplaçants. Remote Control allumé, les vraies valeurs affichées pourraient quitter ce poste."), t.warn);
+        }
         switch(ui, t, &mut g.allow_binary, tr("Laisser passer images et fichiers, sans les examiner"));
         ui.add_space(4.0);
         folder_list(ui, tr("Projets à anonymiser"), tr("Un dossier par ligne ; vide : tous les projets"), &mut g.projects);

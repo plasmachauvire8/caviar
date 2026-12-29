@@ -1,6 +1,7 @@
 //! Hooks de Claude Code, pour les outils qui ne passent pas par la passerelle (l'app de
 //! bureau Claude) : résultats d'outils anonymisés avant que le modèle les lise, entrées
-//! d'outils restaurées avant d'agir sur le poste, message non anonymisé bloqué.
+//! d'outils restaurées avant d'agir sur le poste, message non anonymisé bloqué, réponse
+//! restaurée à l'affichage seulement (la conversation et le modèle gardent les remplaçants).
 //! `caviar-cli hook` transmet chaque appel à Caviar ; sans réponse, il refuse lui-même.
 use super::{body, dir_selected, journal::Part, Proxy};
 use crate::lang::tr;
@@ -142,6 +143,16 @@ impl Proxy {
                     return json!({});
                 }
                 json!({ "hookSpecificOutput": { "hookEventName": "PostToolUse", "updatedToolOutput": out } })
+            }
+            // Lignes entières, sauf à la fin du message : aucun remplaçant n'est coupé.
+            "MessageDisplay" if config.restore_display => {
+                let mut shown = input["delta"].clone();
+                let parts = self.restore(&mut shown);
+                if shown == input["delta"] {
+                    return json!({});
+                }
+                self.note(tr("Réponse affichée"), false, parts);
+                json!({ "hookSpecificOutput": { "hookEventName": "MessageDisplay", "displayContent": shown } })
             }
             _ => json!({}),
         }

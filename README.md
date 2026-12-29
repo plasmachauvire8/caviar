@@ -111,7 +111,7 @@ The desktop app ignores `ANTHROPIC_BASE_URL`. With no API key and no account cha
 - tool results (files read, command output, searches…) anonymized before the model reads them;
 - inputs of local tools (commands, files written) restored before acting on the computer; those of network tools (web search, MCP servers) keep the replacement values;
 - typed or pasted message: **Ctrl+Alt+A** anonymizes it in place before sending; a message sent without it is blocked, and its anonymized version is put in the clipboard;
-- answers shown with replacement values: **Ctrl+Alt+R** on a selection restores it to the clipboard.
+- answers shown with replacement values: **Ctrl+Alt+R** on a selection restores it to the clipboard; a setting, off by default, shows the real values directly.
 
 Caviar closed or vault locked: tools refused, messages blocked, nothing passes in clear. Files attached with `@` and the content of `CLAUDE.md` don't go through tools: they are not anonymized.
 
