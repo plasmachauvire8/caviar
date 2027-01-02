@@ -105,7 +105,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             eprintln!("{:.2}  {}", f.score, f.value);
         }
     }
-    let n = add_keywords(&found, &text, &mut w.keywords);
+    let n = add_keywords(&found, &text, &mut w.keywords, |_| false);
     std::io::stdout().lock().write_all(lists::export(&w).as_bytes()).map_err(|e| e.to_string())?;
     eprintln!("{}", lang::count(n, "nom ajouté", "noms ajoutés"));
     Ok(())

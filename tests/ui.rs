@@ -89,7 +89,7 @@ fn typing_left_anonymizes_and_typing_right_restores() {
     b.click(LEFT);
     b.write("é user=marie from 10.1.2.3");
     let right = b.app.workspace().right.clone();
-    assert!(right.starts_with("é user=USER_01 from 10.") && !right.contains("10.1.2.3"), "{right}");
+    assert!(right.starts_with("é user=USER_01 from ip_privee_subnet_1_3") && !right.contains("10.1.2.3"), "{right}");
     b.key(Key::Backspace, Modifiers::NONE);
     b.settle();
     assert!(b.app.workspace().right.ends_with(|c: char| c == '.' || c.is_ascii_digit()));

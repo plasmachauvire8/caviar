@@ -1,9 +1,13 @@
-//! IPv4 : remplacement cohérent, dans la même plage (privée reste privée).
+//! IPv4 : jetons qui disent la sorte d'adresse (publique, privée) et, pour une adresse privée,
+//! son réseau /24.
 use super::Options;
+use crate::lang::{tr, variants};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::Ipv4Addr;
 use std::ops::Range;
+use std::sync::LazyLock;
 
 /// (réseau, longueur du préfixe)
 type Net = (u32, u32);
@@ -84,52 +88,82 @@ impl From<Bi> for BTreeMap<String, String> {
     }
 }
 
+impl Bi {
+    fn insert(&mut self, key: &str, code: &str) {
+        self.fwd.insert(key.to_owned(), code.to_owned());
+        self.rev.insert(code.to_owned(), key.to_owned());
+    }
+}
+
+/// Adresse <-> jeton : « ip_publique_1 », « ip_privee_subnet_1_20 », « ip_speciale_1 ».
+///
+/// Un jeton est retenu par son code, sans son nom, qui dépend de la langue : « p1 », « 1_20 »
+/// et « s1 ».
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IpMap {
-    /// a.b.c -> x.y.z (dernier octet conservé)
+    /// Remplaçants des versions d'avant les jetons (a.b.c -> x.y.z), pour restaurer seulement.
     prefixes: Bi,
-    /// a.b.c.d -> w.x.y.z
+    /// De même, a.b.c.d -> w.x.y.z.
     hosts: Bi,
-}
-
-fn random_u32() -> u32 {
-    getrandom::u32().expect("générateur aléatoire du système indisponible")
-}
-
-fn random_in(range: Option<Net>) -> u32 {
-    if let Some((base, len)) = range {
-        return base | (random_u32() >> len);
-    }
-    loop {
-        let n = random_u32();
-        let ip = Ipv4Addr::from(n);
-        let [a, b, c, _] = ip.octets();
-        // Publique et routable : hors plages locales, spéciales, documentation et tests.
-        let reserved = LOCAL.iter().chain(&SPECIAL).any(|r| contains(*r, n))
-            || ip.is_documentation()
-            || (a == 198 && b & 0xfe == 18)
-            || (a == 192 && b == 0 && c == 0)
-            || (a == 192 && b == 88 && c == 99);
-        if !reserved {
-            return n;
-        }
-    }
+    /// Réseau /24 -> son numéro. « a.b.c » : dernier octet gardé ; « a.b.c/ » : hôtes
+    /// numérotés. Deux numéros distincts, sinon « 1_5 » aurait deux sens.
+    nets: Bi,
+    /// Adresse -> code, sauf celles dont le dernier octet est gardé.
+    addrs: Bi,
+    /// Dernier numéro donné, par sorte.
+    counters: BTreeMap<String, u32>,
+    /// Codes lus dans un texte sans qu'on sache ce qu'ils remplacent : à ne pas attribuer.
+    reserved: BTreeSet<String>,
 }
 
 fn prefix_of(ip: &str) -> (&str, &str) {
     ip.rsplit_once('.').unwrap_or((ip, ""))
 }
 
+fn name(code: &str) -> String {
+    match (code.strip_prefix('p'), code.strip_prefix('s')) {
+        (Some(n), _) => format!("{}_{n}", tr("ip_publique")),
+        (_, Some(n)) => format!("{}_{n}", tr("ip_speciale")),
+        _ => format!("{}_{code}", tr("ip_privee_subnet")),
+    }
+}
+
+/// Jetons d'adresse présents dans le texte, connus ou non, et leur code. Pas besoin qu'ils
+/// soient isolés : « sauvegarde_10.0.0.5_8080 » garde ses voisins.
+pub fn find_tokens(text: &str) -> Vec<(Range<usize>, String)> {
+    static RX: LazyLock<Regex> = LazyLock::new(|| {
+        let any = |v: Vec<&str>| v.into_iter().map(regex::escape).collect::<Vec<_>>().join("|");
+        let (public, private, special) =
+            (variants("ip_publique").collect(), variants("ip_privee_subnet").collect(), variants("ip_speciale").collect());
+        Regex::new(&format!(
+            r"(?:{})_(?P<p>[1-9]\d{{0,6}})|(?:{})_(?P<l>[1-9]\d{{0,6}}_(?:0|[1-9]\d{{0,6}}))|(?:{})_(?P<s>[1-9]\d{{0,6}})",
+            any(public), any(private), any(special)
+        ))
+        .expect("motif valide")
+    });
+    let one = |c: regex::Captures| {
+        let r = c.get(0)?.range();
+        if text[r.end..].starts_with(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+        let code = ["p", "s"].iter().find_map(|k| c.name(k).map(|m| format!("{k}{}", m.as_str())));
+        Some((r, code.or_else(|| c.name("l").map(|m| m.as_str().to_owned()))?))
+    };
+    RX.captures_iter(text).filter_map(one).collect()
+}
+
 impl IpMap {
     pub fn is_empty(&self) -> bool {
-        self.prefixes.fwd.is_empty() && self.hosts.fwd.is_empty()
+        [&self.prefixes, &self.hosts, &self.nets, &self.addrs].iter().all(|t| t.fwd.is_empty())
     }
 
-    /// (origine, remplaçant) ; les préfixes sont notés a.b.c.*
+    /// (origine, remplaçant) ; les réseaux sont notés a.b.c.*
     pub fn entries(&self) -> Vec<(String, String)> {
-        let p = self.prefixes.fwd.iter().map(|(a, b)| (format!("{a}.*"), format!("{b}.*")));
-        p.chain(self.hosts.fwd.iter().map(|(a, b)| (a.clone(), b.clone()))).collect()
+        let nets = self.nets.fwd.iter().filter(|(a, _)| !a.ends_with('/')).map(|(a, n)| (format!("{a}.*"), name(&format!("{n}_*"))));
+        let addrs = self.addrs.fwd.iter().map(|(a, c)| (a.clone(), name(c)));
+        let old = self.prefixes.fwd.iter().map(|(a, b)| (format!("{a}.*"), format!("{b}.*")));
+        nets.chain(addrs).chain(old).chain(self.hosts.fwd.iter().map(|(a, b)| (a.clone(), b.clone()))).collect()
     }
 
     /// Remplaçant, ou None si les options demandent de conserver cette adresse.
@@ -139,86 +173,125 @@ impl IpMap {
         if ip.is_broadcast() {
             return None;
         }
-        let special = SPECIAL.iter().copied().find(|r| contains(*r, n));
-        let local = LOCAL.iter().copied().find(|r| contains(*r, n));
+        let special = SPECIAL.iter().any(|r| contains(*r, n));
+        let local = LOCAL.iter().any(|r| contains(*r, n));
         let wanted = match (special, local) {
-            (Some(_), _) => o.ip_special,
-            (_, Some(_)) => o.ip_private,
+            (true, _) => o.ip_special,
+            (_, true) => o.ip_private,
             _ => o.ip_public,
         };
         if !wanted {
             return None;
         }
-        let range = special.or(local);
         let (prefix, last) = prefix_of(addr);
-        let (table, key) = if o.ip_keep_host { (&mut self.prefixes, prefix) } else { (&mut self.hosts, addr) };
-        if !table.fwd.contains_key(key) {
-            // Aucun réseau /24 d'origine connu, celui-ci compris : un remplaçant dans le même
-            // réseau que l'original le laisserait deviner, ou serait l'original lui-même.
-            let mut origins: HashSet<&str> = table.fwd.keys().map(|k| if o.ip_keep_host { k.as_str() } else { prefix_of(k).0 }).collect();
-            origins.insert(prefix);
-            let new = fresh(table, range, o.ip_keep_host, &origins)?;
-            table.fwd.insert(key.to_owned(), new.clone());
-            table.rev.insert(new, key.to_owned());
+        if local && !special && o.ip_keep_host {
+            return Some(name(&format!("{}_{last}", self.net(prefix))));
         }
-        let v = &table.fwd[key];
-        Some(if o.ip_keep_host { format!("{v}.{last}") } else { v.clone() })
+        if let Some(code) = self.addrs.fwd.get(addr) {
+            return Some(name(code));
+        }
+        let kind = match (special, local) {
+            (true, _) => "s".to_owned(),
+            (_, true) => self.net(&format!("{prefix}/")) + "_",
+            _ => "p".to_owned(),
+        };
+        let code = self.next(&kind);
+        self.addrs.insert(addr, &code);
+        Some(name(&code))
     }
 
-    pub fn original(&self, addr: &str) -> Option<String> {
+    /// Numéro d'un réseau, attribué au besoin.
+    fn net(&mut self, key: &str) -> String {
+        if let Some(n) = self.nets.fwd.get(key) {
+            return n.clone();
+        }
+        let n = self.next("");
+        self.nets.insert(key, &n);
+        n
+    }
+
+    /// Premier code libre de cette sorte.
+    fn next(&mut self, kind: &str) -> String {
+        let n = self.counters.entry(kind.to_owned()).or_default();
+        loop {
+            *n += 1;
+            let code = format!("{kind}{n}");
+            if !self.reserved.contains(&code) && !self.nets.rev.contains_key(&code) && !self.addrs.rev.contains_key(&code) {
+                return code;
+            }
+        }
+    }
+
+    /// Adresse d'un jeton, d'après son code.
+    pub fn original(&self, code: &str) -> Option<String> {
+        if let Some(a) = self.addrs.rev.get(code) {
+            return Some(a.clone());
+        }
+        let (net, last) = code.split_once('_')?;
+        let prefix = self.nets.rev.get(net).filter(|p| !p.ends_with('/'))?;
+        last.parse::<u8>().ok().map(|_| format!("{prefix}.{last}"))
+    }
+
+    /// Adresse remplacée par une version d'avant les jetons.
+    pub fn old_original(&self, addr: &str) -> Option<String> {
         if let Some(o) = self.hosts.rev.get(addr) {
             return Some(o.clone());
         }
         let (prefix, last) = prefix_of(addr);
         self.prefixes.rev.get(prefix).map(|p| format!("{p}.{last}"))
     }
-}
 
-/// Valeur jamais utilisée, ni comme remplaçant ni comme adresse d'origine connue, et hors
-/// des réseaux /24 d'origine (`origins`, notés a.b.c).
-fn fresh(t: &Bi, range: Option<Net>, as_prefix: bool, origins: &HashSet<&str>) -> Option<String> {
-    for _ in 0..20_000 {
-        let ip = Ipv4Addr::from(random_in(range)).to_string();
-        if origins.contains(prefix_of(&ip).0) {
-            continue;
+    /// Retient qu'un jeton inconnu est employé dans un texte. Réseau inconnu : tout entier.
+    pub fn reserve(&mut self, code: &str) {
+        if self.original(code).is_some() {
+            return;
         }
-        let v = if as_prefix { prefix_of(&ip).0.to_owned() } else { ip };
-        if !t.rev.contains_key(&v) && !t.fwd.contains_key(&v) {
-            return Some(v);
-        }
+        let code = match code.split_once('_') {
+            Some((net, _)) if !self.nets.rev.contains_key(net) => net,
+            _ => code,
+        };
+        self.reserved.insert(code.to_owned());
     }
-    // Plage pleine (192.168.0.0/16 n'a que 256 réseaux) : une autre plage plutôt qu'un
-    // doublon, qui rendrait la restauration fausse.
-    match range {
-        Some(r) if r != LOCAL[0] => fresh(t, Some(LOCAL[0]), as_prefix, origins),
-        Some(_) => fresh(t, None, as_prefix, origins),
-        None => None,
+
+    /// Reprend les correspondances d'une autre table dont l'adresse (ou le réseau) est voulue,
+    /// et n'attribuera aucun jeton déjà pris là-bas.
+    pub fn adopt(&mut self, other: &Self, wanted: &dyn Fn(&str) -> bool) {
+        for (k, n) in &other.counters {
+            let mine = self.counters.entry(k.clone()).or_default();
+            *mine = (*mine).max(*n);
+        }
+        for (key, n) in other.nets.fwd.iter().filter(|(k, _)| wanted(k.trim_end_matches('/'))) {
+            if !self.nets.fwd.contains_key(key) && !self.nets.rev.contains_key(n) {
+                self.reserved.remove(n);
+                self.nets.insert(key, n);
+            }
+        }
+        for (addr, code) in other.addrs.fwd.iter().filter(|(a, _)| wanted(a)) {
+            // Un code privé n'a de sens qu'avec le même numéro de réseau.
+            let same_net = code.split_once('_').is_none_or(|(n, _)| self.nets.rev.get(n) == other.nets.rev.get(n));
+            if same_net && !self.addrs.fwd.contains_key(addr) && !self.addrs.rev.contains_key(code) {
+                self.reserved.remove(code);
+                self.addrs.insert(addr, code);
+            }
+        }
+        for code in &other.reserved {
+            if !self.nets.rev.contains_key(code) && !self.addrs.rev.contains_key(code) {
+                self.reserved.insert(code.clone());
+            }
+        }
     }
 }
 
 #[cfg(test)]
-mod network_tests {
+mod tests {
     use super::*;
 
-    /// Le remplaçant d'une adresse n'est jamais dans un réseau /24 d'origine : ni le sien,
-    /// ni celui d'une autre adresse déjà vue. 192.168.0.0/16 n'a que 256 réseaux : sans
-    /// cette règle, un tirage sur 256 retombait dans 192.168.1.x.
+    /// Les correspondances enregistrées par une version d'avant les jetons restaurent encore.
     #[test]
-    fn replacements_leave_the_original_networks() {
-        for keep_host in [false, true] {
-            let o = Options { ip_keep_host: keep_host, ..Default::default() };
-            for _ in 0..3000 {
-                let mut m = IpMap::default();
-                let mut seen: Vec<&str> = vec![];
-                for addr in ["192.168.1.10", "192.168.1.20", "192.168.2.5", "10.0.0.1"] {
-                    seen.push(prefix_of(addr).0);
-                    let new = m.map(addr, &o).unwrap();
-                    for net in &seen {
-                        assert!(!new.starts_with(&format!("{net}.")), "{addr} -> {new} (keep_host {keep_host})");
-                    }
-                    assert_eq!(m.original(&new).as_deref(), Some(addr));
-                }
-            }
-        }
+    fn old_mappings_still_restore() {
+        let m: IpMap = serde_json::from_str(r#"{ "prefixes": { "10.1.2": "10.77.8" }, "hosts": { "8.8.8.8": "91.2.3.4" } }"#).unwrap();
+        assert_eq!(m.old_original("10.77.8.9").as_deref(), Some("10.1.2.9"));
+        assert_eq!(m.old_original("91.2.3.4").as_deref(), Some("8.8.8.8"));
+        assert!(!m.is_empty());
     }
 }

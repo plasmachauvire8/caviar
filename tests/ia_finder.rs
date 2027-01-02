@@ -33,7 +33,7 @@ fn found_names_are_replaced_and_restored() {
     let text = "Sophie Lambert suit Tournesol. Sophie remplace PERSONNE_01, chef de quai.";
     let found = Finder::new(&url, "m", Api::Ollama, false).unwrap().find(text).unwrap();
     let mut keywords = vec![Keyword { find: "tournesol".into(), replace: "P1".into(), on: true }];
-    assert_eq!(add_keywords(&found, text, &mut keywords), 2);
+    assert_eq!(add_keywords(&found, text, &mut keywords, |_| false), 2);
     let options = Options { note: false, ..Default::default() };
     let req = Request { keywords: &keywords, detectors: &[], exclusions: &HashSet::new(), options: &options };
     let out = engine::anonymize(text, &req, &mut Mapping::default());

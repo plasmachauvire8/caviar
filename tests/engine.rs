@@ -64,9 +64,73 @@ fn round_trip_and_no_leak() {
 #[test]
 fn anonymizing_twice_keeps_tokens() {
     let mut f = Fix::new().kw("acme", "CLIENT_01");
-    f.opt.ip = false; // une IP remplacée est une IP comme une autre
-    let o = f.go("user=marie on srv-db01 mail a@b.fr https://x.fr/a mac 00:1a:2b:3c:4d:5e acme fe80::1234:1");
+    let o = f.go(&format!("user=marie on srv-db01 mail a@b.fr https://x.fr/a mac 00:1a:2b:3c:4d:5e acme fe80::1234:1\n{LOG}"));
     assert_eq!(f.go(&o.text).text, o.text);
+    // Autre session, sans correspondances : même chose.
+    let mut other = Fix::new().kw("acme", "CLIENT_01");
+    assert_eq!(other.go(&o.text).text, o.text);
+}
+
+/// Texte anonymisé puis modifié : seul ce qui est ajouté est remplacé, par des jetons neufs,
+/// que les correspondances d'origine soient connues ou non.
+#[test]
+fn edited_output_keeps_its_tokens() {
+    let first = Fix::new().go("user=marie on srv-db01 from 192.168.1.10 to 9.9.9.9").text;
+    assert_eq!(first, "user=USER_01 on SRV_01 from ip_privee_subnet_1_10 to ip_publique_1");
+    let mut f = Fix::new();
+    let edited = format!("Pourquoi USER_01 échoue sur ip_publique_1 ?\n{first}\nuser=paul 10.0.0.3 8.8.4.4 http://ip_publique_1:80/x");
+    let o = f.go(&edited);
+    let kept = edited.replace("paul 10.0.0.3 8.8.4.4", "USER_02 ip_privee_subnet_2_3 ip_publique_2");
+    assert_eq!(o.text, kept);
+    assert_eq!(f.back(&o.text), edited);
+}
+
+/// Un jeton à côté d'une vraie valeur ne la cache pas.
+#[test]
+fn a_token_does_not_shield_its_neighbours() {
+    let mut f = Fix::new().kw("user", "MOT");
+    for (t, secret) in [
+        ("jean.dupont@domain01.example", "dupont"),
+        ("SRV_01.acme.local", "acme"),
+        ("domain01.example.com", "example.com"),
+        ("https://jean:motdepasse@ip_publique_1/", "motdepasse"),
+        ("password=hunter2-SECRET_01", "hunter2"),
+        ("srv-SRV_01 srv01", "srv01"),
+    ] {
+        let o = f.go(t);
+        assert!(!o.text.contains(secret), "{t} -> {}", o.text);
+        assert_eq!(f.back(&o.text), t);
+    }
+    // Un mot-clé ne coupe pas un jeton, mais s'applique partout ailleurs.
+    assert_eq!(f.go("user USER_07").text, "MOT USER_07");
+    // Le modèle d'un détecteur personnalisé peut ressembler aux vraies valeurs.
+    let mut f = Fix::new();
+    f.det.retain(|d| d.id == "server");
+    f.det[0].token = "SRV{n}".into();
+    assert_ne!(f.go("srv12 SRV34").text, "srv12 SRV34");
+}
+
+/// Une valeur restaurée avec les jetons qu'elle contenait.
+#[test]
+fn a_known_token_inside_a_new_value_is_restored() {
+    let mut f = Fix::new();
+    let o = f.go("sur srv-db01 ok");
+    assert_eq!(o.text, "sur SRV_01 ok");
+    let o = f.go("SRV_01.acme.local");
+    assert_eq!(f.back(&o.text), "srv-db01.acme.local");
+}
+
+/// Deux tables mises en commun ne donnent jamais le même jeton à deux valeurs.
+#[test]
+fn shared_mappings_agree() {
+    let (mut a, mut b) = (Fix::new(), Fix::new());
+    a.go("user=marie 10.0.0.1 8.8.8.8");
+    b.map.adopt(&a.map, |v| "user=paul 10.0.0.9".contains(v));
+    let o = b.go("user=paul 10.0.0.9 1.1.1.1");
+    assert!(b.back("USER_01") == "USER_01", "valeur d'un autre texte : pas reprise");
+    a.map.adopt(&b.map, |_| true);
+    assert_eq!(a.back(&o.text), "user=paul 10.0.0.9 1.1.1.1");
+    assert_eq!(a.back("USER_01 ip_privee_subnet_1_1 ip_publique_1"), "marie 10.0.0.1 8.8.8.8");
 }
 
 #[test]
@@ -74,9 +138,7 @@ fn ip_rules() {
     let mut f = Fix::new();
     let o = f.go("a 192.168.1.5 b 192.168.1.9 c 9.9.9.9 d 127.0.0.1 e 255.255.255.255 f 1.2.3.4.5.6 g v1.2.3.4 h 300.1.1.1");
     let w: Vec<&str> = o.text.split(' ').collect();
-    assert!(w[1].starts_with("192.168.") && w[1].ends_with(".5") && w[1] != "192.168.1.5");
-    assert_eq!(w[1].rsplit_once('.').unwrap().0, w[3].rsplit_once('.').unwrap().0, "même réseau");
-    assert_ne!(w[5], "9.9.9.9");
+    assert_eq!([w[1], w[3], w[5]], ["ip_privee_subnet_1_5", "ip_privee_subnet_1_9", "ip_publique_1"]);
     assert_eq!(&w[7..], ["127.0.0.1", "e", "255.255.255.255", "f", "1.2.3.4.5.6", "g", "v1.2.3.4", "h", "300.1.1.1"]);
     // Version d'un logiciel ; une adresse après son nom reste une adresse.
     for t in ["srv nginx 2.14.3.1: client", "Server: nginx/1.2.3.4"] {
@@ -89,9 +151,32 @@ fn ip_rules() {
     assert_eq!(f.go("10.1.1.1").text, "10.1.1.1");
 }
 
-/// 192.168.0.0/16 n'a que 256 réseaux : au-delà, aucun doublon ne doit apparaître.
 #[test]
-fn ip_range_exhaustion_stays_reversible() {
+fn ip_tokens_tell_public_from_private_networks() {
+    let t = "82.81.80.80 82.81.80.79 192.168.1.1 192.168.1.2 172.16.0.1 82.81.80.80";
+    let mut f = Fix::new();
+    let o = f.go(t);
+    assert_eq!(
+        o.text,
+        "ip_publique_1 ip_publique_2 ip_privee_subnet_1_1 ip_privee_subnet_1_2 ip_privee_subnet_2_1 ip_publique_1"
+    );
+    assert_eq!(f.back(&o.text), t);
+    // Dernier octet caché : hôtes numérotés, sans confusion avec les jetons d'avant.
+    f.opt.ip_keep_host = false;
+    let hidden = f.go("192.168.1.77 192.168.1.1");
+    assert_eq!(hidden.text, "ip_privee_subnet_3_1 ip_privee_subnet_3_2");
+    assert_eq!(f.back(&format!("{} {}", o.text, hidden.text)), format!("{t} 192.168.1.77 192.168.1.1"));
+    // Collés à autre chose ; une adresse dans une URL ne prend pas de numéro.
+    let t = "sauvegarde_10.0.0.5_8080 http://7.7.7.7/x 6.6.6.6.443";
+    let o = f.go(t);
+    assert!(o.text.ends_with("ip_publique_3.443"), "{}", o.text);
+    assert_eq!(f.back(&o.text), t);
+    f.opt.ip_special = true;
+    assert_eq!(f.go("127.0.0.1").text, "ip_speciale_1");
+}
+
+#[test]
+fn many_networks_stay_reversible() {
     let mut f = Fix::new();
     let t: String = (0..256).map(|i| format!("192.168.{i}.7\n")).collect();
     let o = f.go(&t);

@@ -773,10 +773,22 @@ impl App {
             let exclusions: HashSet<String> = self.settings.exclusions.iter().map(|e| e.to_lowercase()).collect();
             let generation = self.job.generation;
             let size = src.len();
+            // Mêmes remplaçants que les hooks et la passerelle : un texte anonymisé ici, modifié
+            // puis collé dans un outil d'IA, y est reconnu et restauré.
+            let proxy = self.gateway.server.as_ref().map(|g| g.proxy.clone());
             let work = move || {
                 let req = Request { keywords: &keywords, detectors: &detectors, exclusions: &exclusions, options: &options };
                 let (out, suspects) = if forward {
+                    let mut shared = proxy.as_ref().map(|p| p.mapping.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+                    if let Some(s) = &shared {
+                        // Seulement les valeurs de ce texte : un espace ne reçoit pas celles d'un autre.
+                        mapping.adopt(s, |v| src.contains(v));
+                    }
                     let out = engine::anonymize(&src, &req, &mut mapping);
+                    if let Some(s) = &mut shared {
+                        s.adopt(&mapping, |_| true);
+                    }
+                    drop(shared);
                     let s = engine::leftovers(&out, &req, &mapping);
                     (out, s)
                 } else {
@@ -1416,5 +1428,35 @@ mod tests {
         assert_eq!(super::decode(b"\xe9t\xe9 \x80\r\nx"), "été €\nx");
         assert_eq!(super::decode(b"\xff\xfea\0\xe9\0"), "aé");
         assert_eq!(super::decode("\u{feff}é".as_bytes()), "é");
+    }
+}
+
+#[cfg(test)]
+mod shared_mapping_tests {
+    use super::*;
+
+    /// Un texte anonymisé dans la fenêtre, modifié puis collé dans un outil d'IA : la
+    /// passerelle connaît ses jetons, et n'en redonne aucun à une autre valeur.
+    #[test]
+    fn the_window_and_the_gateway_share_replacements() {
+        let ctx = Context::default();
+        let dir = std::env::temp_dir().join(format!("caviar-shared-{}", std::process::id()));
+        let mut app = App::new(&ctx, Store::load_from(dir.join("caviar.json")));
+        app.settings.gateway.port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        app.sync_gateway(&ctx);
+        let proxy = app.gateway.server.as_ref().expect("passerelle").proxy.clone();
+        let token = proxy.protect_text("user=paul", "test").unwrap();
+        app.set_text(Side::Left, "user=marie from 10.1.2.3".into(), None);
+        for _ in 0..4 {
+            let _ = ctx.run(egui::RawInput::default(), |c| app.frame(c));
+        }
+        let right = app.workspace().right.lines().next().unwrap().to_owned();
+        assert!(!right.contains("marie") && !right.contains(&token), "{right}");
+        let edited = format!("Voir {right}");
+        assert_eq!(proxy.protect_typed(&edited, "test").unwrap().0, edited);
+        assert_eq!(proxy.restore_text(&edited), "Voir user=marie from 10.1.2.3");
+        assert!(!app.workspace().mapping.tokens.entries().any(|(v, _)| v == "paul"), "valeur d'un autre texte");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

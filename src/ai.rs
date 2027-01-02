@@ -9,7 +9,7 @@ use crate::trf;
 pub fn run(models: &crate::ia::Shared, text: &str, settings: &AiSettings) -> Result<Vec<Keyword>, String> {
     let found = models.find(settings, text).map_err(|e| trf!("analyse par IA impossible : {e}", e = e))?;
     let mut keywords = vec![];
-    crate::ia::add_keywords(&found, text, &mut keywords);
+    crate::ia::add_keywords(&found, text, &mut keywords, |_| false);
     Ok(keywords)
 }
 

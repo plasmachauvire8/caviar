@@ -460,6 +460,19 @@ impl Proxy {
         parts
     }
 
+    /// Anonymise un texte tapé ou collé par l'utilisateur, peut-être déjà passé par Caviar puis
+    /// modifié : ses jetons restent, seul le reste est traité. Le restaurer d'abord ferait
+    /// perdre les valeurs reconnues à leur contexte (« user=marie » devenu « pour marie »).
+    pub fn protect_typed(&self, text: &str, label: &str) -> Result<(String, Vec<Part>), String> {
+        let mut value = Value::String(text.to_owned());
+        let mut parts = self.protect(&mut value, label)?;
+        if value.as_str() == Some(text) {
+            // Rien à changer : l'historique montre ce que cachent les jetons.
+            parts = self.restore(&mut value.clone()).into_iter().map(Part::reversed).collect();
+        }
+        Ok((value.as_str().unwrap_or_default().to_owned(), parts))
+    }
+
     pub fn protect_text(&self, text: &str, label: &str) -> Result<String, String> {
         let mut v = Value::String(text.to_owned());
         self.protect(&mut v, label)?;
@@ -501,7 +514,10 @@ impl Proxy {
             // Les règles de Caviar d'abord : un remplaçant ne doit pas en doubler un autre.
             let mut all: Vec<Keyword> = config.rules.keywords.iter().chain(keywords.iter()).cloned().collect();
             let before = all.len();
-            added += crate::ia::add_keywords(&found, &text, &mut all);
+            added += {
+                let map = self.mapping.lock().unwrap_or_else(PoisonError::into_inner);
+                crate::ia::add_keywords(&found, &text, &mut all, |t| map.tokens.is_reserved(t))
+            };
             let mut origins = self.origins.lock().unwrap_or_else(PoisonError::into_inner);
             for k in &all[before..] {
                 // Absent des noms rendus par le modèle : tiré d'un nom complet (« Lambert »).

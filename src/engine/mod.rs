@@ -79,6 +79,45 @@ impl Mapping {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
+
+    /// Valeurs déjà anonymisées dans ce texte : jetons attribués ici, et ce qui en a la forme.
+    fn done(&self, text: &str) -> Vec<Range<usize>> {
+        let ips = ip::find_tokens(text).into_iter().map(|(r, _)| r);
+        tokens::merged(self.tokens.find_all(text).into_iter().chain(tokens::find_shapes(text)).chain(ips).collect())
+    }
+
+    /// Les jetons inconnus du texte ne seront pas attribués à d'autres valeurs.
+    fn reserve(&mut self, text: &str) {
+        for r in tokens::find_shapes(text) {
+            self.tokens.reserve(&text[r]);
+        }
+        for (_, code) in ip::find_tokens(text) {
+            self.ips.reserve(&code);
+        }
+    }
+
+    /// Reprend d'une autre table les valeurs voulues, avec leurs jetons, et évite les jetons
+    /// qu'elle a déjà donnés. En cas de désaccord, rien ne change ici.
+    pub fn adopt(&mut self, other: &Self, wanted: impl Fn(&str) -> bool) {
+        self.tokens.adopt(&other.tokens, &wanted);
+        self.ips.adopt(&other.ips, &wanted);
+    }
+
+    /// Valeur dont les jetons connus sont remplacés par ce qu'ils cachent.
+    fn expand(&self, value: &str) -> String {
+        let tokens = self.tokens.find_all(value).into_iter().filter_map(|r| Some((r.clone(), self.tokens.original(&value[r])?.to_owned())));
+        let ips = ip::find_tokens(value).into_iter().filter_map(|(r, code)| Some((r, self.ips.original(&code)?)));
+        let mut all: Vec<_> = tokens.chain(ips).collect();
+        all.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+        let (mut out, mut limit) = (value.to_owned(), value.len());
+        for (r, new) in all {
+            if r.end <= limit {
+                limit = r.start;
+                out.replace_range(r, &new);
+            }
+        }
+        out
+    }
 }
 
 /// Un remplacement. `src` et `dst` sont des positions en octets.
@@ -130,15 +169,18 @@ impl Plan {
         self.overlapping(r).is_empty()
     }
 
+    fn covers(&self, r: &Range<usize>) -> bool {
+        self.overlapping(r).iter().any(|k| {
+            let q = &self.0[k].range;
+            q.start <= r.start && q.end >= r.end
+        })
+    }
+
     /// Ajoute une détection. Contenue dans une autre : ignorée. Sinon elle absorbe ce
     /// qu'elle chevauche, pour ne jamais laisser un morceau de valeur en clair.
     fn add(&mut self, mut p: Pending) {
         let hits = self.overlapping(&p.range);
-        let inside = |k: &usize| {
-            let q = &self.0[k].range;
-            q.start <= p.range.start && q.end >= p.range.end
-        };
-        if hits.iter().any(inside) {
+        if self.covers(&p.range) {
             return;
         }
         for k in hits {
@@ -215,10 +257,19 @@ pub fn anonymize(text: &str, req: &Request, map: &mut Mapping) -> Output {
     // Valeurs déjà anonymisées : un texte repassé dans l'outil reste stable.
     let done: HashSet<&str> = active().map(|k| k.replace.as_str()).filter(|r| !r.is_empty()).collect();
 
+    map.reserve(text);
+    let known = map.done(text);
+    let replaced = active().filter(|k| !k.replace.is_empty()).flat_map(|k| text.match_indices(&k.replace).map(|(i, m)| i..i + m.len()));
+    let replaced = tokens::merged(replaced.filter(|r| is_isolated(text, r)).collect());
+    // Morceau d'un remplaçant (« user » dans « USER_01 »), ou jeton attribué ici.
+    let part = |r: &Range<usize>| {
+        [&known, &replaced].iter().any(|l| tokens::around(l, r).is_some_and(|a| a != r)) || map.tokens.original(&text[r.clone()]).is_some()
+    };
+
     for k in active() {
         let Some(rx) = keyword_regex(k, o) else { continue };
         for m in rx.find_iter(text).flatten() {
-            if plan.is_free(&m.range()) {
+            if !part(&m.range()) && plan.is_free(&m.range()) {
                 plan.add(Pending {
                     range: m.range(),
                     kind: Kind::Keyword,
@@ -229,7 +280,6 @@ pub fn anonymize(text: &str, req: &Request, map: &mut Mapping) -> Output {
         }
     }
 
-    let known = map.tokens.find_all(text);
     if o.detections {
         let accepted = |d: &Detector| {
             let Ok(rx) = detectors::compile(&d.pattern) else { return vec![] };
@@ -238,7 +288,8 @@ pub fn anonymize(text: &str, req: &Request, map: &mut Mapping) -> Output {
                 !(val.is_empty()
                     || done.contains(val)
                     || req.exclusions.contains(&val.to_lowercase())
-                    || tokens::overlaps(&known, r)
+                    || tokens::around(&replaced, r).is_some()
+                    || tokens::only_tokens(text, &known, r)
                     || !d.check.accepts(val))
             };
             rx.captures_iter(text).flatten().map(|c| detectors::value_range(&rx, &c)).filter(keep).collect::<Vec<_>>()
@@ -272,6 +323,7 @@ pub fn anonymize(text: &str, req: &Request, map: &mut Mapping) -> Output {
             if req.exclusions.contains(addr)
                 || tokens::overlaps(&known, &r)
                 || is_version(text, &r)
+                || plan.covers(&r)
             {
                 continue;
             }
@@ -293,7 +345,10 @@ pub fn anonymize(text: &str, req: &Request, map: &mut Mapping) -> Output {
         }
     }
 
-    let mut out = rewrite(text, plan, |tpl, val| map.tokens.assign(tpl, val));
+    let mut out = rewrite(text, plan, |tpl, val| {
+        let real = map.expand(val);
+        map.tokens.assign(tpl, &real)
+    });
     if o.note {
         out.text.push_str(&build_note(&out));
     }
@@ -322,6 +377,11 @@ fn rewrite(text: &str, plan: Plan, mut token: impl FnMut(&str, &str) -> String) 
     out
 }
 
+/// Valeur faite seulement de jetons de Caviar.
+pub fn is_done(value: &str) -> bool {
+    tokens::only_tokens(value, &Mapping::default().done(value), &(0..value.len()))
+}
+
 fn skip_set(req: &Request) -> HashSet<String> {
     let kw = req.keywords.iter().filter(|k| k.on).map(|k| k.replace.to_lowercase());
     req.exclusions.iter().cloned().chain(kw).collect()
@@ -330,7 +390,7 @@ fn skip_set(req: &Request) -> HashSet<String> {
 /// Éléments restés en clair dans le texte de sortie et qui ressemblent à des noms.
 pub fn leftovers(out: &Output, req: &Request, map: &Mapping) -> Vec<suspects::Suspect> {
     let body = strip_note(&out.text);
-    let taken: Vec<_> = out.spans.iter().map(|s| s.dst.clone()).chain(map.tokens.find_all(body)).collect();
+    let taken: Vec<_> = out.spans.iter().map(|s| s.dst.clone()).chain(map.done(body)).collect();
     suspects::find(body, &taken, &skip_set(req))
 }
 
@@ -355,6 +415,13 @@ pub fn restore_exact(text: &str, req: &Request, map: &Mapping) -> Output {
             }
         }
     }
+    if o.ip {
+        for (r, code) in ip::find_tokens(text) {
+            if let Some(orig) = map.ips.original(&code) {
+                put(r, Kind::Ip, "IP", orig);
+            }
+        }
+    }
     if o.keywords {
         let mut kws: Vec<&Keyword> = req.keywords.iter().filter(|k| k.on && !k.replace.is_empty()).collect();
         // Le plus long d'abord : CLIENT_10 avant CLIENT_1.
@@ -370,7 +437,7 @@ pub fn restore_exact(text: &str, req: &Request, map: &Mapping) -> Output {
     }
     if o.ip {
         for r in ip::find_all(text) {
-            if let Some(orig) = map.ips.original(&text[r.clone()]) {
+            if let Some(orig) = map.ips.old_original(&text[r.clone()]) {
                 put(r, Kind::Ip, "IP", orig);
             }
         }

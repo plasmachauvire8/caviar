@@ -236,14 +236,6 @@ fn sent(changed: bool) -> String {
     if changed { tr("Discussion Claude : message anonymisé puis envoyé").to_owned() } else { String::new() }
 }
 
-/// Version anonymisée d'un texte. Déjà anonymisé en partie : restauré d'abord, pour garder
-/// les mêmes remplaçants.
-fn protected(proxy: &Proxy, text: &str, label: &str) -> Result<(String, Vec<crate::proxy::journal::Part>), String> {
-    let mut value = Value::String(proxy.restore_text(text));
-    let parts = proxy.protect(&mut value, label)?;
-    Ok((value.as_str().unwrap_or_default().to_owned(), parts))
-}
-
 /// Anonymise le message avant son envoi ; vrai s'il a changé. Une erreur interdit l'envoi.
 ///
 /// Le contenu est lu en le copiant : c'est celui qui partira. L'accessibilité peut avoir un
@@ -264,7 +256,7 @@ fn anonymize_message(proxy: &Proxy, hwnd: HWND, field: &Field) -> Result<bool, S
 fn anonymize_and_check(proxy: &Proxy, hwnd: HWND, field: &Field) -> Result<bool, String> {
     let source = tr("Discussion Claude");
     let Some(text) = message_text(field)? else { return Ok(false) };
-    let (after, parts) = protected(proxy, &text, source)?;
+    let (after, parts) = proxy.protect_typed(&text, source)?;
     proxy.note(source, true, parts);
     in_front(hwnd)?;
     if after == text {
@@ -276,7 +268,7 @@ fn anonymize_and_check(proxy: &Proxy, hwnd: HWND, field: &Field) -> Result<bool,
     // texte collé peut être devenu une pièce jointe : le champ est alors vide.
     in_front(hwnd)?;
     if let Some(now) = message_text(field)? {
-        if now == text || protected(proxy, &now, source)?.0 != now {
+        if now == text || proxy.protect_typed(&now, source)?.0 != now {
             return Err(tr("le texte anonymisé n'a pas remplacé l'original").into());
         }
         press(km::VK_RIGHT);
@@ -314,7 +306,7 @@ fn paste_anonymized(proxy: &Proxy, hwnd: HWND) -> Result<String, String> {
         return Ok(String::new());
     };
     let source = tr("Collage dans Claude");
-    let (after, parts) = protected(proxy, &text, source).map_err(|e| crate::trf!("Collage dans Claude refusé : {e}", e = e))?;
+    let (after, parts) = proxy.protect_typed(&text, source).map_err(|e| crate::trf!("Collage dans Claude refusé : {e}", e = e))?;
     in_front(hwnd)?;
     if after == text {
         replay(PASTE);
@@ -398,7 +390,7 @@ fn replace_field(proxy: &Proxy, source: &str) -> Result<bool, String> {
     let window = unsafe { wm::GetForegroundWindow() };
     let saved = clipboard::paste();
     let result = copy_selection(true).ok_or_else(|| tr("rien à anonymiser dans ce champ").to_owned()).and_then(|text| {
-        let (anonymized, parts) = protected(proxy, &text, source)?;
+        let (anonymized, parts) = proxy.protect_typed(&text, source)?;
         proxy.note(source, true, parts);
         if anonymized == text {
             return Ok(false);

@@ -72,16 +72,14 @@ impl Proxy {
         let mut out = vec![];
         let mut parts = vec![];
         for text in texts {
-            let mut value = Value::String(text.clone());
-            let restored = self.restore(&mut value);
             if self.is_issued(text) {
-                parts.extend(restored.into_iter().map(Part::reversed));
+                parts.extend(self.restore(&mut Value::String(text.clone())).into_iter().map(Part::reversed));
                 out.push(text.clone());
                 continue;
             }
-            // Restauré puis anonymisé : mêmes remplaçants que la première fois.
-            parts.extend(self.protect(&mut value, "hook UserPromptSubmit")?);
-            out.push(value.as_str().unwrap_or_default().to_owned());
+            let (clean, done) = self.protect_typed(text, "hook UserPromptSubmit")?;
+            parts.extend(done);
+            out.push(clean);
         }
         Ok((out, parts))
     }

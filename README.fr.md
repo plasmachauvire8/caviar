@@ -22,7 +22,7 @@ La version contient aussi `caviar-cli.exe` (ligne de commande).
 ## Ce qu'il fait
 
 - **Remplacements cohérents et réversibles** : `srv-db01` devient toujours `SRV_01`. La réponse collée à droite retrouve ses vraies valeurs à gauche.
-- **Adresses IPv4** : une adresse privée reste privée, une publique reste publique, et deux machines du même réseau le restent.
+- **Adresses IPv4** : des noms lisibles qui gardent la logique du réseau : `ip_publique_1`, `ip_privee_subnet_1_20` (réseau /24 n° 1, machine 20). Deux machines du même réseau privé le restent.
 - **15 détections** : email, URL, secret, IPv6, MAC, SID, dossier utilisateur, serveur, compte, domaine, téléphone, IBAN, RIB, carte bancaire, numéro de sécurité sociale. Vos propres expressions régulières s'y ajoutent.
 - **À vérifier** : les éléments restés en clair qui ressemblent à des noms sont signalés.
 - **Comparaison** : deux textes côte à côte, blocs reliés, mots changés surlignés, recopie d'un bloc d'un côté à l'autre.

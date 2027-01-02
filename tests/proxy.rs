@@ -428,6 +428,25 @@ fn a_pasted_anonymized_message_is_accepted() {
     assert_eq!(send(&pasted(&clean))["decision"], "block");
 }
 
+/// Texte anonymisé, modifié, puis collé : accepté si rien de réel n'est ajouté ; sinon, la
+/// version rendue garde les jetons déjà là.
+#[test]
+fn an_edited_anonymized_message_is_accepted() {
+    let (_url, _seen, proxy) = setup("application/json", echo);
+    proxy.clipboard.store(false, std::sync::atomic::Ordering::Relaxed);
+    let send = |p: &str| proxy.hook_answer(&json!({ "hook_event_name": "UserPromptSubmit", "prompt": p }));
+    let clean = proxy.protect_text("user=marie sur srv-db01 depuis 192.168.1.10 vers 9.9.9.9", "test").unwrap();
+    assert_eq!(clean, "user=USER_01 sur SRV_01 depuis ip_privee_subnet_1_10 vers ip_publique_1");
+    // Hors de « user= », « marie » ne serait pas reconnue : ne jamais la restaurer ici.
+    let edited = format!("Pourquoi USER_01 échoue vers ip_publique_1 ?\n{clean}");
+    assert_eq!(send(&edited), json!({}));
+    assert_eq!(send("user=USER_09 depuis ip_privee_subnet_7_3"), json!({}), "jetons d'une autre session");
+    assert_eq!(send(&format!("{edited}\nuser=paul"))["decision"], "block");
+    let after = exchanges(&proxy).last().unwrap().2.clone();
+    assert_eq!(after, format!("{edited}\nuser=USER_02"));
+    assert_eq!(send(&after), json!({}));
+}
+
 /// (vers le modèle, avant, après) de chaque échange noté.
 fn exchanges(proxy: &Proxy) -> Vec<(bool, String, String)> {
     proxy.journal.as_ref().unwrap().list().iter().map(|e| (e.to_model, e.before.clone(), e.after.clone())).collect()

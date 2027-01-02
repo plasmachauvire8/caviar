@@ -22,7 +22,7 @@ The release also holds `caviar-cli.exe` (command line).
 ## What it does
 
 - **Consistent, reversible replacements**: `srv-db01` always becomes `SRV_01`. Paste the reply on the right and the real values come back on the left.
-- **IPv4 addresses**: a private address stays private, a public one stays public, and two machines on the same network stay on the same network.
+- **IPv4 addresses**: readable names that keep the logic of the network: `ip_public_1`, `ip_private_subnet_1_20` (/24 network no. 1, machine 20). Two machines on the same private network stay on the same network.
 - **15 detections**: email, URL, secret, IPv6, MAC, SID, user folder, server, user name, domain, phone number, IBAN, French bank account, payment card, French social security number. Add your own regular expressions.
 - **To review**: items left as is that look like names are flagged.
 - **Compare**: two texts side by side, linked blocks, changed words highlighted, copy a block from one side to the other.
